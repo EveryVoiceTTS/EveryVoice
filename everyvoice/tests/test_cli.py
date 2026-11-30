@@ -23,7 +23,10 @@ from yaml import CLoader as Loader
 
 from everyvoice import __file__ as EV_FILE
 from everyvoice._version import VERSION
-from everyvoice.base_cli.helpers import save_configuration_to_log_dir
+from everyvoice.base_cli.helpers import (
+    save_configuration_to_log_dir,
+    train_base_command,
+)
 from everyvoice.cli import SCHEMAS_TO_OUTPUT, app
 from everyvoice.config.shared_types import ContactInformation
 from everyvoice.model.feature_prediction.FastSpeech2_lightning.fs2.config import (
@@ -801,6 +804,444 @@ class TestCLI:
         assert "has no pretrained text-encoder symbol table" in flatten_log(
             result.output
         )
+
+
+class TestTrainBaseCommandResume:
+    """everyvoice/base_cli/helpers.py train_base_command: resuming an experiment
+    from its last checkpoint with --auto-resume or after a Slurm requeue."""
+
+    @pytest.fixture(autouse=True)
+    def _not_requeued(self, monkeypatch):
+        monkeypatch.delenv("SLURM_RESTART_COUNT", raising=False)
+
+    def _config(
+        self, tmp_path, finetune_checkpoint=None, config_class=None, **training
+    ):
+        config_class = config_class or FastSpeech2Config
+        return config_class(
+            contact=ContactInformation(
+                contact_name="Test Runner", contact_email="info@everyvoice.ca"
+            ),
+            training={
+                "logger": {"save_dir": tmp_path / "log", "name": "unittest"},
+                "finetune_checkpoint": finetune_checkpoint,
+                **training,
+            },
+        )
+
+    def _last_ckpt(self, tmp_path):
+        return tmp_path / "log" / "unittest" / "base" / "checkpoints" / "last.ckpt"
+
+    def _write_ckpt(self, path, config, **progress):
+        import torch
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        torch.save(
+            {
+                "hyper_parameters": {"config": config.model_checkpoint_dump()},
+                "state_dict": {},
+                **progress,
+            },
+            path,
+        )
+        return path
+
+    def _run_train_base_command(self, config, auto_resume=False, model=None):
+        train_base_command(
+            model_config=type(config),
+            data_module=mock.Mock(),
+            model=model or mock.Mock(),
+            monitor="validation/total_loss",
+            config_args=[],
+            config_file=Path("unused.yaml"),
+            accelerator="cpu",
+            devices="1",
+            nodes=1,
+            strategy="auto",
+            gradient_clip_val=None,
+            auto_resume=auto_resume,
+        )
+
+    def _patches(self, config):
+        return (
+            mock.patch(
+                "everyvoice.base_cli.helpers.load_config_base_command",
+                return_value=config,
+            ),
+            mock.patch("everyvoice.base_cli.helpers.save_configuration_to_log_dir"),
+            mock.patch("pytorch_lightning.loggers.TensorBoardLogger"),
+            mock.patch("pytorch_lightning.Trainer"),
+            mock.patch("pytorch_lightning.callbacks.ModelCheckpoint"),
+        )
+
+    def _train(self, config, auto_resume=False, model=None):
+        """Run train_base_command; return the mocked fit and the config in the
+        checkpoint fit was given, read while fit runs."""
+        import torch
+
+        fit_configs = []
+
+        def fit(*args, ckpt_path=None):
+            if ckpt_path is not None:
+                ckpt = torch.load(ckpt_path, weights_only=True)
+                fit_configs.append(ckpt["hyper_parameters"]["config"])
+
+        p_load, p_save, p_tb, p_trainer, p_ckpt = self._patches(config)
+        with p_load, p_save, p_tb, p_trainer as MockTrainer, p_ckpt:
+            MockTrainer.return_value.fit.side_effect = fit
+            self._run_train_base_command(config, auto_resume=auto_resume, model=model)
+        return MockTrainer.return_value.fit, fit_configs
+
+    def test_auto_resume_from_last_ckpt(self, tmp_path):
+        """--auto-resume continues from last.ckpt, with the current config."""
+        config = self._config(tmp_path)
+        self._write_ckpt(self._last_ckpt(tmp_path), config)
+        fit, fit_configs = self._train(config, auto_resume=True)
+        fit.assert_called_once()
+        assert fit.call_args.kwargs["ckpt_path"].endswith(".ckpt")
+        assert fit_configs == [config.model_dump(mode="json")]
+
+    def test_auto_resume_without_last_ckpt_starts_new_run(self, tmp_path):
+        """With no last.ckpt, --auto-resume logs the path it looked for and starts a new run."""
+        config = self._config(tmp_path)
+        with capture_logs() as logs:
+            fit, _ = self._train(config, auto_resume=True)
+        fit.assert_called_once()
+        assert "ckpt_path" not in fit.call_args.kwargs
+        assert str(self._last_ckpt(tmp_path).resolve()) in flatten_log("".join(logs))
+
+    def test_slurm_requeue_resumes_over_finetune_checkpoint(
+        self, tmp_path, monkeypatch
+    ):
+        """A requeued job continues its own progress, not finetune_checkpoint."""
+        monkeypatch.setenv("SLURM_RESTART_COUNT", "1")
+        finetune_ckpt = self._write_ckpt(
+            tmp_path / "finetune.ckpt", self._config(tmp_path)
+        )
+        config = self._config(tmp_path, finetune_checkpoint=finetune_ckpt)
+        self._write_ckpt(self._last_ckpt(tmp_path), config)
+        fit, fit_configs = self._train(config)
+        fit.assert_called_once()
+        assert fit_configs == [config.model_dump(mode="json")]
+
+    def test_existing_last_ckpt_without_auto_resume_exits(self, tmp_path):
+        """A new run never overwrites an experiment's last checkpoint."""
+        config = self._config(tmp_path)
+        self._write_ckpt(self._last_ckpt(tmp_path), config)
+        with capture_logs() as logs, pytest.raises(SystemExit):
+            self._train(config)
+        assert "--auto-resume" in flatten_log("".join(logs))
+
+    def test_finetune_from_own_last_ckpt_exits(self, tmp_path):
+        """Fine-tuning from this experiment's own last.ckpt asks for a new experiment folder."""
+        last_ckpt = self._write_ckpt(self._last_ckpt(tmp_path), self._config(tmp_path))
+        config = self._config(tmp_path, finetune_checkpoint=last_ckpt)
+        with capture_logs() as logs, pytest.raises(SystemExit):
+            self._train(config)
+        assert "training.logger.version" in flatten_log("".join(logs))
+
+    def test_missing_finetune_checkpoint_exits(self, tmp_path):
+        config = self._config(tmp_path, finetune_checkpoint=tmp_path / "missing.ckpt")
+        with capture_logs() as logs, pytest.raises(SystemExit):
+            self._train(config)
+        assert "missing.ckpt" in flatten_log("".join(logs))
+
+    def test_auto_resume_with_changed_learning_rate_exits(self, tmp_path):
+        """The restored optimizer state would silently override a changed learning rate."""
+        self._write_ckpt(self._last_ckpt(tmp_path), self._config(tmp_path))
+        config = self._config(tmp_path, optimizer={"learning_rate": 0.123})
+        with capture_logs() as logs, pytest.raises(SystemExit):
+            self._train(config, auto_resume=True)
+        assert "learning_rate" in flatten_log("".join(logs))
+
+    def test_auto_resume_with_changed_batch_size(self, tmp_path):
+        """Changes that apply on resume, like the batch size, are allowed."""
+        self._write_ckpt(self._last_ckpt(tmp_path), self._config(tmp_path))
+        config = self._config(tmp_path, batch_size=3)
+        fit, fit_configs = self._train(config, auto_resume=True)
+        fit.assert_called_once()
+        assert fit_configs[0]["training"]["batch_size"] == 3
+
+    def test_auto_resume_changing_hifigan_vocoder_matching_exits(self, tmp_path):
+        """Vocoder matching changes the discriminator optimizer's parameters."""
+        from everyvoice.model.vocoder.config import HiFiGANConfig
+
+        self._write_ckpt(
+            self._last_ckpt(tmp_path),
+            self._config(tmp_path, config_class=HiFiGANConfig),
+        )
+        config = self._config(
+            tmp_path, config_class=HiFiGANConfig, finetune_mode="vocoder-matching"
+        )
+        with capture_logs() as logs, pytest.raises(SystemExit):
+            self._train(config, auto_resume=True)
+        assert "training.finetune_mode" in flatten_log("".join(logs))
+
+    def test_auto_resume_hifigan_vocoder_matching_run(self, tmp_path):
+        """A vocoder-matching run resumes with its own settings, even though its
+        finetune_checkpoint is set."""
+        from everyvoice.model.vocoder.config import HiFiGANConfig
+
+        source = self._write_ckpt(
+            tmp_path / "vocoder.ckpt",
+            self._config(tmp_path, config_class=HiFiGANConfig),
+        )
+        config = self._config(
+            tmp_path,
+            finetune_checkpoint=source,
+            config_class=HiFiGANConfig,
+            finetune_mode="vocoder-matching",
+        )
+        self._write_ckpt(self._last_ckpt(tmp_path), config)
+        fit, fit_configs = self._train(config, auto_resume=True)
+        fit.assert_called_once()
+        assert fit_configs[0]["training"]["finetune_mode"] == "vocoder-matching"
+
+    def test_hifigan_vocoder_matching_freezes_before_configure_optimizers(self):
+        """The discriminator layers vocoder matching freezes are frozen when the
+        model is built, so a resumed run's discriminator optimizer holds the same
+        parameters as the one saved in its checkpoint."""
+        from everyvoice.model.vocoder.config import HiFiGANConfig
+        from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.model import (
+            HiFiGAN,
+        )
+
+        contact = ContactInformation(
+            contact_name="Test Runner", contact_email="info@everyvoice.ca"
+        )
+        vocoder = HiFiGAN(
+            HiFiGANConfig(
+                contact=contact, training={"finetune_mode": "vocoder-matching"}
+            )
+        )
+        disc_params = [*vocoder.msd.parameters(), *vocoder.mpd.parameters()]
+        trainable = [p for p in disc_params if p.requires_grad]
+        assert 0 < len(trainable) < len(disc_params)
+        (_, optim_d), _ = vocoder.configure_optimizers()
+        assert sum(len(g["params"]) for g in optim_d.param_groups) == len(trainable)
+
+        # Weights-only fine-tuning of the matched vocoder trains every layer again
+        vocoder.config = HiFiGANConfig(contact=contact)
+        vocoder.update_config_settings()
+        assert all(p.requires_grad for p in disc_params)
+
+    # training.finetune_mode: how a new experiment starts from finetune_checkpoint
+
+    def _model_loading(self, ckpt_config):
+        """A mock model class whose load_from_checkpoint() returns a model with ckpt_config."""
+        model = mock.Mock()
+        model.load_from_checkpoint.return_value.config = ckpt_config
+        return model
+
+    def test_weights_only_with_same_optimizer_warns(self, tmp_path):
+        """Fine-tuning with the optimizer settings unchanged used to continue the
+        full training state, so the new behaviour is pointed out."""
+        source_config = self._config(tmp_path)
+        source = self._write_ckpt(tmp_path / "source.ckpt", source_config)
+        config = self._config(tmp_path, finetune_checkpoint=source)
+        with capture_logs() as logs:
+            fit, _ = self._train(config, model=self._model_loading(source_config))
+        fit.assert_called_once()
+        assert "ckpt_path" not in fit.call_args.kwargs
+        assert "finetune_mode: full-state" in flatten_log("".join(logs))
+
+    def test_weights_only_with_changed_optimizer(self, tmp_path):
+        source_config = self._config(tmp_path)
+        source = self._write_ckpt(tmp_path / "source.ckpt", source_config)
+        config = self._config(
+            tmp_path, finetune_checkpoint=source, optimizer={"learning_rate": 0.123}
+        )
+        with capture_logs() as logs:
+            fit, _ = self._train(config, model=self._model_loading(source_config))
+        fit.assert_called_once()
+        assert "ckpt_path" not in fit.call_args.kwargs
+        assert "finetune_mode: full-state" not in flatten_log("".join(logs))
+        assert f"Restored model weights from the checkpoint at {source}" in flatten_log(
+            "".join(logs)
+        )
+
+    def test_full_state(self, tmp_path):
+        """full-state continues the source run's training state, with the current config."""
+        source = self._write_ckpt(
+            tmp_path / "source.ckpt", self._config(tmp_path), global_step=10
+        )
+        config = self._config(
+            tmp_path, finetune_checkpoint=source, finetune_mode="full-state"
+        )
+        fit, fit_configs = self._train(config)
+        fit.assert_called_once()
+        assert fit_configs == [config.model_dump(mode="json")]
+
+    def test_full_state_with_changed_optimizer_exits(self, tmp_path):
+        source = self._write_ckpt(tmp_path / "source.ckpt", self._config(tmp_path))
+        config = self._config(
+            tmp_path,
+            finetune_checkpoint=source,
+            finetune_mode="full-state",
+            optimizer={"learning_rate": 0.123},
+        )
+        with capture_logs() as logs, pytest.raises(SystemExit):
+            self._train(config)
+        log = flatten_log("".join(logs))
+        assert "learning_rate" in log
+        assert "finetune_mode: weights-only" in log
+
+    @pytest.mark.parametrize(
+        "progress",
+        [
+            {"global_step": 100},
+            # Saved at the end of the last epoch: "epoch" is still 1
+            {
+                "epoch": 1,
+                "loops": {
+                    "fit_loop": {"epoch_progress": {"current": {"processed": 2}}}
+                },
+            },
+        ],
+    )
+    def test_full_state_with_nothing_left_to_train_exits(self, tmp_path, progress):
+        source = self._write_ckpt(
+            tmp_path / "source.ckpt", self._config(tmp_path), **progress
+        )
+        config = self._config(
+            tmp_path,
+            finetune_checkpoint=source,
+            finetune_mode="full-state",
+            max_steps=100,
+            max_epochs=2,
+        )
+        with capture_logs() as logs, pytest.raises(SystemExit):
+            self._train(config)
+        assert "nothing left to train" in flatten_log("".join(logs))
+
+    def test_vocoder_matching_without_finetune_checkpoint_exits(self, tmp_path):
+        from everyvoice.model.vocoder.config import HiFiGANConfig
+
+        config = self._config(
+            tmp_path, config_class=HiFiGANConfig, finetune_mode="vocoder-matching"
+        )
+        with capture_logs() as logs, pytest.raises(SystemExit):
+            self._train(config)
+        assert "training.finetune_checkpoint" in flatten_log("".join(logs))
+
+
+@pytest.mark.skipif(
+    platform.system() == "Windows",
+    reason="Windows has no SIGUSR1, and Lightning's Slurm requeue needs it",
+)
+@pytest.mark.parametrize(
+    "lightning_namespace", ["pytorch_lightning", "lightning.pytorch"]
+)
+@pytest.mark.parametrize("last_name", ["last", "stage-2-last"])
+def test_sigusr1_saves_to_last_ckpt(
+    tmp_path, monkeypatch, lightning_namespace, last_name
+):
+    """Lightning's real Slurm signal handler saves to the "last" checkpoint.
+
+    This drives Lightning's private signal handler, so a Lightning release that
+    stops using the hpc_save_path hook fails here instead of silently saving
+    requeue checkpoints elsewhere.
+    """
+    import importlib
+    import signal
+
+    from everyvoice.base_cli.checkpoint_resume import save_requeue_ckpt_to_last
+
+    pl = importlib.import_module(lightning_namespace)
+    monkeypatch.setenv("SLURM_JOB_ID", "123")
+    trainer = pl.Trainer(accelerator="cpu", logger=False, enable_checkpointing=False)
+    cb = pl.callbacks.ModelCheckpoint(dirpath=tmp_path, save_last=True)
+    cb.CHECKPOINT_NAME_LAST = last_name
+    save_requeue_ckpt_to_last(trainer, cb)
+    with (
+        mock.patch.object(trainer, "save_checkpoint") as save,
+        mock.patch(
+            f"{lightning_namespace}.trainer.connectors.signal_connector.call",
+            return_value=0,
+        ) as requeue,
+    ):
+        trainer._signal_connector._slurm_sigusr_handler_fn(signal.SIGUSR1, None)
+    save.assert_called_once_with(str(tmp_path / f"{last_name}.ckpt"))
+    requeue.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "lightning_namespace", ["pytorch_lightning", "lightning.pytorch"]
+)
+def test_hpc_ckpt_not_restored_on_slurm(tmp_path, monkeypatch, lightning_namespace):
+    """A stale hpc_ckpt_*.ckpt in default_root_dir doesn't hijack a new run on Slurm."""
+    import importlib
+
+    from everyvoice.base_cli.checkpoint_resume import save_requeue_ckpt_to_last
+
+    pl = importlib.import_module(lightning_namespace)
+    monkeypatch.setenv("SLURM_JOB_ID", "123")
+    monkeypatch.setenv("SLURM_NTASKS", "1")
+    monkeypatch.setenv("SLURM_JOB_NAME", "train")
+    (tmp_path / "hpc_ckpt_6.ckpt").touch()
+    trainer = pl.Trainer(
+        accelerator="cpu",
+        logger=False,
+        enable_checkpointing=False,
+        default_root_dir=tmp_path,
+    )
+    connector = trainer._checkpoint_connector
+    assert connector._hpc_resume_path is not None
+    save_requeue_ckpt_to_last(
+        trainer, pl.callbacks.ModelCheckpoint(dirpath=tmp_path, save_last=True)
+    )
+    assert connector._hpc_resume_path is None
+    assert (
+        connector._parse_ckpt_path(
+            pl.trainer.states.TrainerFn.FITTING, None, True, False
+        )
+        is None
+    )
+
+
+class TestAtomicCheckpointIO:
+    def test_replaces_checkpoint(self, tmp_path):
+        import torch
+
+        from everyvoice.base_cli.checkpoint_io import save_atomically
+
+        path = tmp_path / "last.ckpt"
+        save_atomically({"step": 1}, path)
+        save_atomically({"step": 2}, path)
+        assert torch.load(path, weights_only=True) == {"step": 2}
+        assert list(tmp_path.iterdir()) == [path]
+
+    def test_failed_save_keeps_existing_checkpoint(self, tmp_path):
+        import torch
+
+        from everyvoice.base_cli.checkpoint_io import save_atomically
+
+        path = tmp_path / "last.ckpt"
+        save_atomically({"step": 1}, path)
+        with mock.patch("torch.save", side_effect=RuntimeError("disk full")):
+            with pytest.raises(RuntimeError):
+                save_atomically({"step": 2}, path)
+        assert torch.load(path, weights_only=True) == {"step": 1}
+        assert list(tmp_path.iterdir()) == [path]
+
+    @pytest.mark.parametrize(
+        "lightning_namespace", ["pytorch_lightning", "lightning.pytorch"]
+    )
+    def test_used_by_ddp_strategy(self, lightning_namespace):
+        import importlib
+
+        from everyvoice.base_cli.checkpoint_io import atomic_checkpoint_io
+
+        pl = importlib.import_module(lightning_namespace)
+        plugin = atomic_checkpoint_io(pl.plugins.io.TorchCheckpointIO)
+        trainer = pl.Trainer(
+            accelerator="cpu",
+            devices=1,
+            strategy=pl.strategies.DDPStrategy(),
+            plugins=[plugin],
+            logger=False,
+        )
+        assert trainer.strategy.checkpoint_io is plugin
 
 
 class TestBaseCLIHelper:

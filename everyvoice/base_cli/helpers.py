@@ -6,9 +6,11 @@ inferring information from the function signature while still keeping code DRY.
 """
 
 import os
+import sys
 import textwrap
 from pathlib import Path
 from pprint import pformat
+from typing import Any
 
 from deepdiff import DeepDiff
 from pydantic import ValidationError
@@ -178,11 +180,18 @@ def train_base_command(
     nodes: int,
     strategy: str,
     gradient_clip_val: float | None,
+    auto_resume: bool = False,
     model_kwargs={},
 ):
     from tqdm import tqdm
 
     from everyvoice.base_cli.callback import ResetValidationDataloaderCallback
+    from everyvoice.base_cli.checkpoint_io import atomic_checkpoint_io
+    from everyvoice.base_cli.checkpoint_resume import (
+        log_restored_weights,
+        resolve_resume_ckpt,
+        save_requeue_ckpt_to_last,
+    )
 
     config = load_config_base_command(model_config, config_args, config_file)
 
@@ -200,6 +209,7 @@ def train_base_command(
     pbar.update()
     pbar.refresh()
     from pytorch_lightning.loggers import TensorBoardLogger
+    from pytorch_lightning.plugins.io import TorchCheckpointIO
 
     pbar.update()
     pbar.refresh()
@@ -215,6 +225,18 @@ def train_base_command(
     )
 
     lr_monitor = LearningRateMonitor(logging_interval="step")
+    # The checkpoint the "last" ModelCheckpoint saves, in the checkpoints dir
+    # Lightning's ModelCheckpoint resolves from the logger
+    last_ckpt = (
+        Path(config.training.logger.save_dir)
+        / config.training.logger.name
+        / config.training.logger.version
+        / "checkpoints"
+        / "last.ckpt"
+    )
+    resume_ckpt = resolve_resume_ckpt(
+        auto_resume, last_ckpt, config.training.finetune_checkpoint
+    )
     logger.info("Starting training.")
     # This callback will always save the last checkpoint
     # regardless of its performance.
@@ -223,7 +245,7 @@ def train_base_command(
         save_last=True,
         every_n_train_steps=config.training.ckpt_steps,
         every_n_epochs=config.training.ckpt_epochs,
-        enable_version_counter=True,
+        enable_version_counter=False,
         save_on_train_epoch_end=True,
     )
     # This callback will only save the top-k checkpoints
@@ -254,27 +276,48 @@ def train_base_command(
         num_nodes=nodes,
         detect_anomaly=False,  # used for debugging, but triples training time
         gradient_clip_val=gradient_clip_val,
+        plugins=[atomic_checkpoint_io(TorchCheckpointIO)],
     )
+    save_requeue_ckpt_to_last(trainer, last_ckpt_callback)
     data = data_module(config)
-    last_ckpt = (
-        config.training.finetune_checkpoint
-        if config.training.finetune_checkpoint is not None
-        and os.path.exists(config.training.finetune_checkpoint)
-        else None
-    )
+
+    # Continue this experiment from its own last checkpoint
+    if resume_ckpt is not None:
+        model_obj = model(config, **model_kwargs)
+        tensorboard_logger.log_hyperparams(config.model_dump())
+        fit_from_full_state(trainer, model_obj, data, resume_ckpt, config)
+        return
+
+    finetune_ckpt = config.training.finetune_checkpoint
+    finetune_mode = config.training.finetune_mode
+    if finetune_ckpt is not None and not os.path.exists(finetune_ckpt):
+        logger.error(f"finetune_checkpoint '{finetune_ckpt}' does not exist.")
+        sys.exit(1)
     # Train from Scratch
-    if last_ckpt is None:
+    if finetune_ckpt is None:
+        if finetune_mode == "vocoder-matching":
+            logger.error(
+                "training.finetune_mode: vocoder-matching starts from a trained vocoder: "
+                "set training.finetune_checkpoint to its checkpoint."
+            )
+            sys.exit(1)
         model_obj = model(config, **model_kwargs)
         logger.info(f"Model's architecture\n{model_obj}")
         tensorboard_logger.log_hyperparams(config.model_dump())
         trainer.fit(model_obj, data)
+    elif finetune_mode == "full-state":
+        # Start a new experiment continuing another run's full training state
+        logger.info(f"Continuing the full training state in '{finetune_ckpt}'")
+        model_obj = model(config, **model_kwargs)
+        tensorboard_logger.log_hyperparams(config.model_dump())
+        fit_from_full_state(
+            trainer, model_obj, data, finetune_ckpt, config, from_finetune_ckpt=True
+        )
     else:
         try:
-            model_obj = model.load_from_checkpoint(last_ckpt)
+            model_obj = model.load_from_checkpoint(finetune_ckpt)
         except (TypeError, ValidationError) as e:
-            import sys
-
-            logger.error(f"Unable to load {last_ckpt}: {e}")
+            logger.error(f"Unable to load {finetune_ckpt}: {e}")
             sys.exit(1)
         logger.info(f"Model's architecture\n{model_obj}")
         # Check if the trainer has changed (but ignore subdir since it is specific to the run)
@@ -318,38 +361,138 @@ def train_base_command(
         if hasattr(model_obj, "update_config_settings"):
             model_obj.update_config_settings()
         tensorboard_logger.log_hyperparams(config.model_dump())
-        if optimizer_config_diff:
-            # Finetune from Checkpoint
-            logger.warning(textwrap.dedent(f"""
-                Some of your optimizer hyperparameters have changed from your checkpoint at '{last_ckpt}',
-                so we will override your checkpoint hyperparameters and restart the optimizer.
-
-                Your training logs will start from epoch 0/step 0, but will still use the weights from your checkpoint.
-
-                Values Changed: {pformat(optimizer_config_diff)}
+        # TODO: remove this warning in the release after finetune_mode was added
+        if finetune_mode == "weights-only" and not optimizer_config_diff:
+            logger.warning(textwrap.dedent("""
+                finetune_checkpoint now loads weights only by default; the optimizer, LR schedule and step counter restart at 0.
+                To keep them, set training.finetune_mode: full-state.
+                To continue a previous run, train in that run's experiment folder (same training.logger settings) with `everyvoice train ... --auto-resume`.
                 """))
-            # This will only use the weights in the model_obj, the optimizer and current epoch etc will be restarted using
-            # the configuration in model_obj.config, see https://github.com/Lightning-AI/pytorch-lightning/issues/5339
-            trainer.fit(model_obj, data)
-        else:
-            import tempfile
+        # Finetune from Checkpoint
+        log_restored_weights(finetune_ckpt)
+        # This will only use the weights in the model_obj, the optimizer and current epoch etc will be restarted using
+        # the configuration in model_obj.config, see https://github.com/Lightning-AI/pytorch-lightning/issues/5339
+        trainer.fit(model_obj, data)
 
-            import torch
 
-            logger.info(f"Resuming from checkpoint '{last_ckpt}'")
-            # We need to create a temporary checkpoint with torch.save because on_save_checkpoint
-            # removes all paths for checkpoint portability. However, some paths, like "vocoder_path"
-            # should be still accessible when training is resumed.
-            new_config_with_paths = model_obj.config.model_dump(mode="json")
-            old_ckpt = torch.load(
-                last_ckpt, map_location=torch.device("cpu"), weights_only=True
+def _config_diff(ckpt_section, live_section) -> DeepDiff:
+    return DeepDiff(
+        ckpt_section.model_dump(),
+        live_section.model_dump(),
+        exclude_types=[Path],
+    )
+
+
+def check_resume_compatible(
+    ckpt_config, live_config, ckpt_path, from_finetune_ckpt=False
+) -> None:
+    """Exit if live_config changes settings a full restore from ckpt_path can't apply.
+
+    A full restore loads the checkpoint's optimizer and scheduler state over the
+    optimizers built from live_config, so optimizer changes would be silently
+    ignored, and changes to the architecture or to which parameters are trained
+    make the restore fail. Other changes, e.g. to the batch size, the data or
+    max_steps, do apply, and are logged.
+    """
+    sections = {
+        "training.optimizer": (
+            ckpt_config.training.optimizer,
+            live_config.training.optimizer,
+        ),
+        "model": (ckpt_config.model, live_config.model),
+    }
+    blocking: dict[str, Any] = {
+        name: diff
+        for name, (ckpt_section, live_section) in sections.items()
+        if (diff := _config_diff(ckpt_section, live_section))
+    }
+    # HiFiGAN's vocoder-matching freezes discriminator layers, which changes
+    # the parameters its discriminator optimizer holds
+    ckpt_matching = ckpt_config.training.finetune_mode == "vocoder-matching"
+    live_matching = live_config.training.finetune_mode == "vocoder-matching"
+    if ckpt_matching != live_matching:
+        blocking["training.finetune_mode"] = {
+            "values_changed": {
+                "training.finetune_mode": {
+                    "old_value": ckpt_config.training.finetune_mode,
+                    "new_value": live_config.training.finetune_mode,
+                }
+            }
+        }
+    if blocking:
+        changes = "\n".join(
+            f"{name}: {pformat(dict(diff))}" for name, diff in blocking.items()
+        )
+        if from_finetune_ckpt:
+            way_out = (
+                "set training.finetune_mode: weights-only to load only its weights."
             )
-            old_ckpt["hyper_parameters"]["config"] = new_config_with_paths
-            # TODO: check if we need to do the same thing with stats and any thing else registered on the model
-            with tempfile.NamedTemporaryFile() as tmp:
-                torch.save(old_ckpt, tmp.name)
-                # This will resume the weights, optimizer, and steps from last_ckpt, see https://github.com/Lightning-AI/pytorch-lightning/issues/5339
-                trainer.fit(model_obj, data, ckpt_path=tmp.name)
+        else:
+            way_out = (
+                "start a new experiment with "
+                f"training.finetune_checkpoint set to '{ckpt_path}' to load only its weights."
+            )
+        logger.error(
+            f"Your configuration changes settings that can't change when training continues "
+            f"from the full training state in '{ckpt_path}':\n{changes}\n"
+            "The checkpoint's optimizer and learning rate schedule are restored as they are. "
+            f"Either revert these settings, or {way_out}"
+        )
+        sys.exit(1)
+
+    other_changes = DeepDiff(
+        ckpt_config.training.model_dump(
+            exclude={"optimizer", "logger", "finetune_checkpoint", "finetune_mode"}
+        ),
+        live_config.training.model_dump(
+            exclude={"optimizer", "logger", "finetune_checkpoint", "finetune_mode"}
+        ),
+        exclude_types=[Path],
+    )
+    if other_changes:
+        logger.info(
+            f"Training settings changed since '{ckpt_path}' was saved:\n{other_changes.pretty()}"
+        )
+
+
+def fit_from_full_state(
+    trainer, model_obj, data, ckpt_path, config, from_finetune_ckpt=False
+) -> None:
+    """Fit model_obj continuing the full training state (weights, optimizer, LR
+    schedule, step, epoch) in ckpt_path, with the current config.
+
+    from_finetune_ckpt: ckpt_path is finetune_checkpoint (finetune_mode:
+    full-state), not this experiment's own last checkpoint.
+    """
+    import tempfile
+
+    import torch
+
+    from everyvoice.base_cli.checkpoint_resume import check_training_left
+
+    ckpt = torch.load(ckpt_path, map_location=torch.device("cpu"), weights_only=True)
+    check_resume_compatible(
+        type(config).from_checkpoint_dump(ckpt["hyper_parameters"]["config"]),
+        config,
+        ckpt_path,
+        from_finetune_ckpt=from_finetune_ckpt,
+    )
+    if from_finetune_ckpt:
+        check_training_left(
+            ckpt, ckpt_path, config.training.max_steps, config.training.max_epochs
+        )
+    # We need to create a temporary checkpoint with torch.save because on_save_checkpoint
+    # removes all paths for checkpoint portability. However, some paths, like "vocoder_path"
+    # should be still accessible when training is resumed.
+    ckpt["hyper_parameters"]["config"] = config.model_dump(mode="json")
+    # TODO: check if we need to do the same thing with stats and any thing else registered on the model
+    # A file in a temporary directory, not a NamedTemporaryFile: Windows can't
+    # open a NamedTemporaryFile a second time while it is open
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_ckpt = os.path.join(tmp_dir, "resume.ckpt")
+        torch.save(ckpt, tmp_ckpt)
+        # This will resume the weights, optimizer, and steps from ckpt_path, see https://github.com/Lightning-AI/pytorch-lightning/issues/5339
+        trainer.fit(model_obj, data, ckpt_path=tmp_ckpt)
 
 
 def inference_base_command(
