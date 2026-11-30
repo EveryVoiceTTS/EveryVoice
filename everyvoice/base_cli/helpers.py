@@ -187,7 +187,8 @@ def train_base_command(
 
     from everyvoice.base_cli.callback import ResetValidationDataloaderCallback
     from everyvoice.base_cli.checkpoint_io import atomic_checkpoint_io
-    from everyvoice.base_cli.slurm import (
+    from everyvoice.base_cli.checkpoint_resume import (
+        log_restored_weights,
         resolve_resume_ckpt,
         save_requeue_ckpt_to_last,
     )
@@ -368,9 +369,7 @@ def train_base_command(
                 To continue a previous run, train in that run's experiment folder (same training.logger settings) with `everyvoice train ... --auto-resume`.
                 """))
         # Finetune from Checkpoint
-        logger.info(
-            f"Fine-tuning from the weights in '{finetune_ckpt}': training logs start from epoch 0/step 0."
-        )
+        log_restored_weights(finetune_ckpt)
         # This will only use the weights in the model_obj, the optimizer and current epoch etc will be restarted using
         # the configuration in model_obj.config, see https://github.com/Lightning-AI/pytorch-lightning/issues/5339
         trainer.fit(model_obj, data)
@@ -469,7 +468,7 @@ def fit_from_full_state(
 
     import torch
 
-    from everyvoice.base_cli.slurm import check_training_left
+    from everyvoice.base_cli.checkpoint_resume import check_training_left
 
     ckpt = torch.load(ckpt_path, map_location=torch.device("cpu"), weights_only=True)
     check_resume_compatible(

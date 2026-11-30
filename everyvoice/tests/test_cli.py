@@ -1056,6 +1056,9 @@ class TestTrainBaseCommandResume:
         fit.assert_called_once()
         assert "ckpt_path" not in fit.call_args.kwargs
         assert "finetune_mode: full-state" not in flatten_log("".join(logs))
+        assert f"Restored model weights from the checkpoint at {source}" in flatten_log(
+            "".join(logs)
+        )
 
     def test_full_state(self, tmp_path):
         """full-state continues the source run's training state, with the current config."""
@@ -1142,7 +1145,7 @@ def test_sigusr1_saves_to_last_ckpt(
     import importlib
     import signal
 
-    from everyvoice.base_cli.slurm import save_requeue_ckpt_to_last
+    from everyvoice.base_cli.checkpoint_resume import save_requeue_ckpt_to_last
 
     pl = importlib.import_module(lightning_namespace)
     monkeypatch.setenv("SLURM_JOB_ID", "123")
@@ -1169,7 +1172,7 @@ def test_hpc_ckpt_not_restored_on_slurm(tmp_path, monkeypatch, lightning_namespa
     """A stale hpc_ckpt_*.ckpt in default_root_dir doesn't hijack a new run on Slurm."""
     import importlib
 
-    from everyvoice.base_cli.slurm import save_requeue_ckpt_to_last
+    from everyvoice.base_cli.checkpoint_resume import save_requeue_ckpt_to_last
 
     pl = importlib.import_module(lightning_namespace)
     monkeypatch.setenv("SLURM_JOB_ID", "123")

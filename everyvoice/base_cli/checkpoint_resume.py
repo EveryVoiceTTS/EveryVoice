@@ -5,7 +5,8 @@ When Slurm sends the requeue signal (SIGUSR1), Lightning saves a checkpoint and
 requeues the job. save_requeue_ckpt_to_last() makes Lightning save that
 checkpoint as the experiment's last checkpoint, and resolve_resume_ckpt()
 decides whether a run resumes from it. check_training_left() checks that
-continuing a checkpoint's training state leaves something to train.
+continuing a checkpoint's training state leaves something to train, and
+log_restored_weights() reports a training.finetune_mode: weights-only start.
 """
 
 import os
@@ -61,6 +62,11 @@ def save_requeue_ckpt_to_last(trainer, last_ckpt_callback) -> None:
             return None
 
     connector.__class__ = CheckpointConnectorWithoutHPCResume
+
+
+def log_restored_weights(ckpt_path: Path | str) -> None:
+    """Log that a run starts from the weights, and only the weights, of ckpt_path."""
+    logger.info(f"Restored model weights from the checkpoint at {ckpt_path}")
 
 
 def resolve_resume_ckpt(
