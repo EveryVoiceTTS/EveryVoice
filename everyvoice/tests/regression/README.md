@@ -55,3 +55,10 @@ To have training save a checkpoint and requeue itself before a job reaches its
 time limit, see
 [Requeueing on Slurm](https://docs.everyvoice.ca/latest/guides/finetune/#requeueing-on-slurm)
 in the documentation.
+
+On a cluster with a different scheduler or requeueing mechanism, add
+`--auto-resume` to the `everyvoice train` commands, even for the initial job:
+it detects whether the experiment already has a last checkpoint, so the
+initial job starts a new run and a restarted job continues from that
+checkpoint. See
+[Other schedulers](https://docs.everyvoice.ca/latest/guides/finetune/#other-schedulers).

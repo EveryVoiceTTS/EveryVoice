@@ -45,6 +45,12 @@ The checkpoint is saved as the experiment's last checkpoint, replacing the previ
 
 A new job submitted into the same experiment needs `--auto-resume` to continue from the last checkpoint. Since `--auto-resume` starts a new run when there is no checkpoint yet, your `sbatch` script can always pass it.
 
+#### Other schedulers
+
+On a cluster with a different scheduler or requeueing mechanism, which restarts a preempted or requeued job by running the same command again, pass `--auto-resume` in that command, including for the initial job. `--auto-resume` detects whether the experiment has a last checkpoint, so the initial job starts a new run and every restart continues from the last checkpoint.
+
+Saving a checkpoint when the job is about to be stopped only works on Slurm. Elsewhere, a restarted job continues from the last checkpoint saved during training, set by `training.ckpt_steps` and `training.ckpt_epochs`, so save often enough that a restart doesn't lose much progress.
+
 ### Vocoder matching
 
 Vocoder (i.e. your spec-to-wav model) matching is an important part of the TTS pipeline. Because your spec-to-wav model is trained with the ground-truth Mel spectrograms from your audio, there is a mismatch between the Mel spectrograms created by your text-to-spec model and the ones that the pre-trained vocoders have seen during training. For that reason, it can be helpful to fine-tune your spec-to-wav model with the _generated_ Mel spectrograms from your text-to-spec model.
