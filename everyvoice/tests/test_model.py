@@ -2,7 +2,6 @@
 
 import json
 import numbers
-import sys
 import tempfile
 from enum import Enum
 from pathlib import Path
@@ -12,6 +11,9 @@ import torch
 
 from everyvoice.config.type_definitions import DatasetTextRepresentation
 from everyvoice.model.feature_prediction.FastSpeech2_lightning.fs2.config import (
+    LATEST_VERSION as FS2_LATEST_VERSION,
+)
+from everyvoice.model.feature_prediction.FastSpeech2_lightning.fs2.config import (
     FastSpeech2Config,
 )
 from everyvoice.model.feature_prediction.FastSpeech2_lightning.fs2.model import (
@@ -20,6 +22,9 @@ from everyvoice.model.feature_prediction.FastSpeech2_lightning.fs2.model import 
 from everyvoice.model.feature_prediction.FastSpeech2_lightning.fs2.type_definitions_heavy import (
     Stats,
     StatsInfo,
+)
+from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.config import (
+    LATEST_VERSION as HFGL_LATEST_VERSION,
 )
 from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.config import HiFiGANConfig
 from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.model import HiFiGAN
@@ -422,10 +427,10 @@ class TestLoadingModel:
 
 
 CONFIGS_TO_TEST = pytest.mark.parametrize(
-    "ConfigType, filename",
+    "ConfigType, filename, latest_version",
     [
-        (FastSpeech2Config, TEXT_TO_SPEC_CONFIG_FILENAME_PREFIX),
-        (HiFiGANConfig, SPEC_TO_WAV_CONFIG_FILENAME_PREFIX),
+        (FastSpeech2Config, TEXT_TO_SPEC_CONFIG_FILENAME_PREFIX, FS2_LATEST_VERSION),
+        (HiFiGANConfig, SPEC_TO_WAV_CONFIG_FILENAME_PREFIX, HFGL_LATEST_VERSION),
     ],
     ids=["FastSpeech2Config", "HiFiGANConfig"],
 )
@@ -438,9 +443,10 @@ class TestLoadingConfig:
         self.config_dir = TEST_DATA_DIR / "relative" / "config"
 
     @CONFIGS_TO_TEST
-    def test_config_versionless(self, ConfigType, filename):
+    def test_config_versionless(self, ConfigType, filename, latest_version):
         """
-        Validate that we can load a config that doesn't have a `VERSION` as a version 1.0 config.
+        Validate that we can load a config that doesn't have a `VERSION`, and
+        that it is upgraded to the latest version.
         """
 
         arguments = ConfigType.load_config_from_path(
@@ -450,10 +456,10 @@ class TestLoadingConfig:
 
         assert "VERSION" not in arguments
         c = ConfigType(**arguments)
-        assert c.VERSION == "1.0"
+        assert c.VERSION == latest_version
 
     @CONFIGS_TO_TEST
-    def test_config_newer_version(self, ConfigType, filename):
+    def test_config_newer_version(self, ConfigType, filename, latest_version):
         """
         Validate that we are detecting that a config is newer.
         """
@@ -482,5 +488,40 @@ class TestVersion:
         assert Version("10.0") > Version("9.0")
 
 
-if __name__ == "__main__":
-    pytest.main(sys.argv)
+class TestLoadingOldCheckpoints:
+    """Checkpoints saved before path fields were stripped from them by type
+    contain the default save_dir values: loading them must not create those
+    directories in the current directory."""
+
+    @staticmethod
+    def with_default_save_dirs(path: Path, tmp_path: Path) -> Path:
+        checkpoint = torch.load(path, weights_only=True)
+        config = checkpoint["hyper_parameters"]["config"]
+        config["training"]["logger"]["save_dir"] = "logs_and_checkpoints"
+        config["preprocessing"]["save_dir"] = "preprocessed/YourDataSet"
+        old_path = tmp_path / f"old-{path.name}"
+        torch.save(checkpoint, old_path)
+        return old_path
+
+    def test_load_from_checkpoint(
+        self, stubbed_model, stubbed_vocoder, tmp_path, monkeypatch
+    ):
+        from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.utils import (
+            load_hifigan_from_checkpoint,
+        )
+
+        model_path = self.with_default_save_dirs(stubbed_model[1], tmp_path)
+        vocoder_path = self.with_default_save_dirs(stubbed_vocoder[1], tmp_path)
+        cwd = tmp_path / "cwd"
+        cwd.mkdir()
+        monkeypatch.chdir(cwd)
+
+        model = FastSpeech2.load_from_checkpoint(model_path)
+        vocoder = HiFiGAN.load_from_checkpoint(vocoder_path)
+        load_hifigan_from_checkpoint(
+            torch.load(vocoder_path, weights_only=True), torch.device("cpu")
+        )
+
+        assert list(cwd.iterdir()) == []
+        assert model.config.training.logger.save_dir == "logs_and_checkpoints"
+        assert vocoder.config.preprocessing.save_dir == "preprocessed/YourDataSet"
