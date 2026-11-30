@@ -35,6 +35,8 @@ def save_requeue_ckpt_to_last(trainer, last_ckpt_callback) -> None:
 
     Lightning's SIGUSR1 handler calls trainer._checkpoint_connector.hpc_save_path()
     to get the path it saves to, then requeues the job.
+
+    This also stops Lightning from restoring hpc_ckpt_*.ckpt files on its own.
     """
 
     def hpc_save_path(_folder) -> str:
@@ -45,7 +47,20 @@ def save_requeue_ckpt_to_last(trainer, last_ckpt_callback) -> None:
             )
         return path
 
-    trainer._checkpoint_connector.hpc_save_path = hpc_save_path
+    connector = trainer._checkpoint_connector
+    connector.hpc_save_path = hpc_save_path
+
+    # On Slurm, a fit() without a ckpt_path makes Lightning restore the newest
+    # hpc_ckpt_*.ckpt in trainer.default_root_dir (usually the working
+    # directory), overriding training.finetune_checkpoint and starting what
+    # should be a new run from an unrelated checkpoint. resolve_resume_ckpt()
+    # decides what to resume from instead.
+    class CheckpointConnectorWithoutHPCResume(type(connector)):  # type: ignore[misc]
+        @property
+        def _hpc_resume_path(self) -> None:
+            return None
+
+    connector.__class__ = CheckpointConnectorWithoutHPCResume
 
 
 def resolve_resume_ckpt(

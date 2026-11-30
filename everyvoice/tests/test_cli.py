@@ -1162,6 +1162,40 @@ def test_sigusr1_saves_to_last_ckpt(
     requeue.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "lightning_namespace", ["pytorch_lightning", "lightning.pytorch"]
+)
+def test_hpc_ckpt_not_restored_on_slurm(tmp_path, monkeypatch, lightning_namespace):
+    """A stale hpc_ckpt_*.ckpt in default_root_dir doesn't hijack a new run on Slurm."""
+    import importlib
+
+    from everyvoice.base_cli.slurm import save_requeue_ckpt_to_last
+
+    pl = importlib.import_module(lightning_namespace)
+    monkeypatch.setenv("SLURM_JOB_ID", "123")
+    monkeypatch.setenv("SLURM_NTASKS", "1")
+    monkeypatch.setenv("SLURM_JOB_NAME", "train")
+    (tmp_path / "hpc_ckpt_6.ckpt").touch()
+    trainer = pl.Trainer(
+        accelerator="cpu",
+        logger=False,
+        enable_checkpointing=False,
+        default_root_dir=tmp_path,
+    )
+    connector = trainer._checkpoint_connector
+    assert connector._hpc_resume_path is not None
+    save_requeue_ckpt_to_last(
+        trainer, pl.callbacks.ModelCheckpoint(dirpath=tmp_path, save_last=True)
+    )
+    assert connector._hpc_resume_path is None
+    assert (
+        connector._parse_ckpt_path(
+            pl.trainer.states.TrainerFn.FITTING, None, True, False
+        )
+        is None
+    )
+
+
 class TestAtomicCheckpointIO:
     def test_replaces_checkpoint(self, tmp_path):
         import torch
