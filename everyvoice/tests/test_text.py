@@ -16,7 +16,11 @@ from everyvoice.tests.stubs import TEST_CONTACT, capture_logs
 from everyvoice.text.features import N_PHONOLOGICAL_FEATURES
 from everyvoice.text.lookups import build_lookup, lookuptables_from_data
 from everyvoice.text.text_processor import JOINER_SUBSTITUTION, TextProcessor
-from everyvoice.text.textsplit import chunk_text, resolve_split_params
+from everyvoice.text.textsplit import (
+    chunk_text,
+    chunk_text_with_spacing,
+    resolve_split_params,
+)
 from everyvoice.text.utils import apply_to_replace_helper, is_sentence_final
 from everyvoice.utils import (
     collapse_whitespace,
@@ -537,6 +541,62 @@ class TestTextSplit:
         assert [a, b] == chunk_text(text, 50, 200, strong_boundaries="᙮")
         # Without custom strong boundary
         assert [text] == chunk_text(text, 50, 200)
+
+
+def rejoin(chunks: list[tuple[str, bool]]) -> str:
+    """Join chunk_text_with_spacing()'s chunks back together, as documented"""
+    return "".join(
+        chunk + (" " if space_after else "") for chunk, space_after in chunks
+    )
+
+
+class TestTextSplitWithSpacing:
+    def test_boundaries(self):
+        text = "One two three. Four five six, seven eight nine."
+        chunks = chunk_text_with_spacing(text, 10, 20)
+        assert chunks == [
+            ("One two three.", True),
+            ("Four five six,", True),
+            ("seven eight nine.", False),
+        ]
+        assert rejoin(chunks) == text
+
+    def test_cut_in_a_word(self):
+        """A chunk cut at max_length in the middle of a word has no space after"""
+        text = "abcdefghij klmnopqrst uvwxyz"
+        chunks = chunk_text_with_spacing(text, 5, 10, "", "")
+        assert chunks == [
+            ("abcdefghij", True),  # cut just before a space
+            ("klmnopqrs", False),  # cut in the middle of a word
+            ("t uvwxyz", False),
+        ]
+        assert rejoin(chunks) == text
+
+    def test_chunks_left_out(self):
+        """Chunks of only punctuation are left out: the space around them stays"""
+        chunks = chunk_text_with_spacing("bye now. ..... Again", 5, 50)
+        assert chunks == [("bye now.", True), ("Again", False)]
+        chunks = chunk_text_with_spacing("abcdefghij" + "." * 10 + "klm", 5, 10, ".")
+        assert chunks == [("abcdefghij", False), ("klm", False)]
+
+    def test_normalized_whitespace(self):
+        text = "  One two\tthree.\n\nFour   five six.  "
+        chunks = chunk_text_with_spacing(text, 10, 20)
+        assert rejoin(chunks) == "One two three. Four five six."
+
+    @pytest.mark.parametrize(
+        "text, lengths",
+        [
+            ("Hello, world!", (100, 200)),
+            ("", (100, 200)),
+            ("...", (100, 200)),
+            ("x" * 25 + " tail, and then. More text here! Done", (10, 20)),
+        ],
+    )
+    def test_same_chunks_as_chunk_text(self, text, lengths):
+        assert [chunk for chunk, _ in chunk_text_with_spacing(text, *lengths)] == (
+            chunk_text(text, *lengths)
+        )
 
 
 class TestResolveSplitParams:
