@@ -49,7 +49,7 @@ def test_synthesize_data_does_not_track_gradients(model_config):
 
     batch_size, n_frames = 2, 10
     spec = torch.rand(batch_size, config.preprocessing.audio.n_mels, n_frames)
-    wavs, _sample_rate = synthesize_data(spec, vocoder, config)
+    wavs, _sample_rate = synthesize_data(spec, vocoder)
 
     assert torch.is_grad_enabled()
     assert wavs.shape[0] == batch_size
@@ -92,7 +92,7 @@ def test_load_model(
     assert all(p.device == torch.device("cpu") for p in model.parameters())
 
     spec = torch.rand(1, model.config.preprocessing.audio.n_mels, 10)
-    wavs, sample_rate = synthesize_data(spec, model, model.config)
+    wavs, sample_rate = synthesize_data(spec, model)
     assert wavs.shape[0] == 1
     assert sample_rate == model.config.preprocessing.audio.output_sampling_rate
 

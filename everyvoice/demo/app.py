@@ -475,9 +475,7 @@ def load_model_from_checkpoint(
             f"Error loading HiFiGAN model '{spec_to_wav_model_path}': {e}"
         ) from e
     try:
-        vocoder_model, _vocoder_config = load_hifigan_from_checkpoint(
-            vocoder_ckpt, device
-        )
+        vocoder_model = load_hifigan_from_checkpoint(vocoder_ckpt, device)
     except TypeError as e:
         raise ValueError(
             f"Error loading HiFiGAN model '{spec_to_wav_model_path}'. Possible causes: maybe it's not actually a HiFiGAN model? maybe it was trained with an incompatible version of EveryVoice?"

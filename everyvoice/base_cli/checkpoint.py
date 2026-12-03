@@ -106,7 +106,7 @@ def summarize_hfgl_generator_model(model_path: Path, checkpoint: dict) -> None:
     )
 
     device = torch.device("cpu")
-    vocoder_model, vocoder_config = load_hifigan_from_checkpoint(checkpoint, device)
+    vocoder_model = load_hifigan_from_checkpoint(checkpoint, device)
 
     print(summary(vocoder_model, None, verbose=0))
 
