@@ -6,7 +6,6 @@ inferring information from the function signature while still keeping code DRY.
 """
 
 import os
-import sys
 import textwrap
 from pathlib import Path
 from pprint import pformat
@@ -295,16 +294,14 @@ def train_base_command(
     finetune_ckpt = config.training.finetune_checkpoint
     finetune_mode = config.training.finetune_mode
     if finetune_ckpt is not None and not os.path.exists(finetune_ckpt):
-        logger.error(f"finetune_checkpoint '{finetune_ckpt}' does not exist.")
-        sys.exit(1)
+        raise ModelError(f"finetune_checkpoint '{finetune_ckpt}' does not exist.")
     # Train from Scratch
     if finetune_ckpt is None:
         if finetune_mode == "vocoder-matching":
-            logger.error(
+            raise ConfigError(
                 "training.finetune_mode: vocoder-matching starts from a trained vocoder: "
                 "set training.finetune_checkpoint to its checkpoint."
             )
-            sys.exit(1)
         model_obj = model(config, **model_kwargs)  # type: ignore[arg-type]
         logger.info(f"Model's architecture\n{model_obj}")
         tensorboard_logger.log_hyperparams(config.model_dump())
@@ -435,13 +432,12 @@ def check_resume_compatible(
                 "start a new experiment with "
                 f"training.finetune_checkpoint set to '{ckpt_path}' to load only its weights."
             )
-        logger.error(
+        raise ConfigError(
             f"Your configuration changes settings that can't change when training continues "
             f"from the full training state in '{ckpt_path}':\n{changes}\n"
             "The checkpoint's optimizer and learning rate schedule are restored as they are. "
             f"Either revert these settings, or {way_out}"
         )
-        sys.exit(1)
 
     other_changes = DeepDiff(
         ckpt_config.training.model_dump(

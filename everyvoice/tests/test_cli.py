@@ -4,7 +4,6 @@ import os
 import platform
 import re
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -29,7 +28,7 @@ from everyvoice.base_cli.helpers import (
 )
 from everyvoice.cli import SCHEMAS_TO_OUTPUT, app
 from everyvoice.config.shared_types import ContactInformation
-from everyvoice.exceptions import ConfigError
+from everyvoice.exceptions import ConfigError, EveryVoiceError
 from everyvoice.model.feature_prediction.FastSpeech2_lightning.fs2.config import (
     FastSpeech2Config,
 )
@@ -936,31 +935,27 @@ class TestTrainBaseCommandResume:
         """A new run never overwrites an experiment's last checkpoint."""
         config = self._config(tmp_path)
         self._write_ckpt(self._last_ckpt(tmp_path), config)
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError, match="--auto-resume"):
             self._train(config)
-        assert "--auto-resume" in flatten_log("".join(logs))
 
     def test_finetune_from_own_last_ckpt_exits(self, tmp_path):
         """Fine-tuning from this experiment's own last.ckpt asks for a new experiment folder."""
         last_ckpt = self._write_ckpt(self._last_ckpt(tmp_path), self._config(tmp_path))
         config = self._config(tmp_path, finetune_checkpoint=last_ckpt)
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError, match="training.logger.version"):
             self._train(config)
-        assert "training.logger.version" in flatten_log("".join(logs))
 
     def test_missing_finetune_checkpoint_exits(self, tmp_path):
         config = self._config(tmp_path, finetune_checkpoint=tmp_path / "missing.ckpt")
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError, match="missing.ckpt"):
             self._train(config)
-        assert "missing.ckpt" in flatten_log("".join(logs))
 
     def test_auto_resume_with_changed_learning_rate_exits(self, tmp_path):
         """The restored optimizer state would silently override a changed learning rate."""
         self._write_ckpt(self._last_ckpt(tmp_path), self._config(tmp_path))
         config = self._config(tmp_path, optimizer={"learning_rate": 0.123})
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError, match="learning_rate"):
             self._train(config, auto_resume=True)
-        assert "learning_rate" in flatten_log("".join(logs))
 
     def test_auto_resume_with_changed_batch_size(self, tmp_path):
         """Changes that apply on resume, like the batch size, are allowed."""
@@ -981,9 +976,8 @@ class TestTrainBaseCommandResume:
         config = self._config(
             tmp_path, config_class=HiFiGANConfig, finetune_mode="vocoder-matching"
         )
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError, match="training.finetune_mode"):
             self._train(config, auto_resume=True)
-        assert "training.finetune_mode" in flatten_log("".join(logs))
 
     def test_auto_resume_hifigan_vocoder_matching_run(self, tmp_path):
         """A vocoder-matching run resumes with its own settings, even though its
@@ -1088,11 +1082,10 @@ class TestTrainBaseCommandResume:
             finetune_mode="full-state",
             optimizer={"learning_rate": 0.123},
         )
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError) as e:
             self._train(config)
-        log = flatten_log("".join(logs))
-        assert "learning_rate" in log
-        assert "finetune_mode: weights-only" in log
+        e.match("learning_rate")
+        e.match("finetune_mode: weights-only")
 
     @pytest.mark.parametrize(
         "progress",
@@ -1118,9 +1111,8 @@ class TestTrainBaseCommandResume:
             max_steps=100,
             max_epochs=2,
         )
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError, match="nothing left to train"):
             self._train(config)
-        assert "nothing left to train" in flatten_log("".join(logs))
 
     def test_vocoder_matching_without_finetune_checkpoint_exits(self, tmp_path):
         from everyvoice.model.vocoder.config import HiFiGANConfig
@@ -1128,9 +1120,8 @@ class TestTrainBaseCommandResume:
         config = self._config(
             tmp_path, config_class=HiFiGANConfig, finetune_mode="vocoder-matching"
         )
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError, match="training.finetune_checkpoint"):
             self._train(config)
-        assert "training.finetune_checkpoint" in flatten_log("".join(logs))
 
 
 @pytest.mark.skipif(
@@ -1292,7 +1283,3 @@ class TestBaseCLIHelper:
             load_config_base_command(
                 FastSpeech2Config, [], Path("this/file/does/not/exist.xyz")
             )
-
-
-if __name__ == "__main__":
-    pytest.main(sys.argv)

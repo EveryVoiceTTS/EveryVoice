@@ -10,10 +10,10 @@ log_restored_weights() reports a training.finetune_mode: weights-only start.
 """
 
 import os
-import sys
 from pathlib import Path
 
 from everyvoice import logger
+from everyvoice.exceptions import ConfigError
 
 
 def slurm_restarted() -> bool:
@@ -101,18 +101,17 @@ def resolve_resume_ckpt(
         if finetune_checkpoint is not None and (
             Path(finetune_checkpoint).resolve() == last_ckpt.resolve()
         ):
-            logger.error(
+            raise ConfigError(
                 f"finetune_checkpoint '{finetune_checkpoint}' is this experiment's own last checkpoint, "
                 "and training would overwrite it. Fine-tuning needs a new experiment folder: "
                 "set a different training.logger.version (e.g. -c training.logger.version=finetuned)."
             )
         else:
-            logger.error(
+            raise ConfigError(
                 f"This experiment already has a checkpoint at '{last_ckpt}', and training would overwrite it. "
                 "To continue that run, pass --auto-resume. To start a new run, "
                 "set a different training.logger.version or move the old checkpoint away."
             )
-        sys.exit(1)
     return None
 
 
@@ -141,11 +140,10 @@ def check_training_left(
         limits = f"{max_epochs_setting}={max_epochs}"
         if max_steps is not None:
             limits = f"max_steps={max_steps} and {limits}"
-        logger.error(
+        raise ConfigError(
             f"'{ckpt_path}' was saved after {steps_done} steps and {epochs_done} epochs, "
             f"so with {limits} there is nothing left to train. "
             "With training.finetune_mode: full-state, training continues counting from "
             "the checkpoint's progress: raise those limits, or set "
             "training.finetune_mode: weights-only to start counting from 0."
         )
-        sys.exit(1)
