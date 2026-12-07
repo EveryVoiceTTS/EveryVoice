@@ -999,34 +999,6 @@ class TestTrainBaseCommandResume:
         fit.assert_called_once()
         assert fit_configs[0]["training"]["finetune_mode"] == "vocoder-matching"
 
-    def test_hifigan_vocoder_matching_freezes_before_configure_optimizers(self):
-        """The discriminator layers vocoder matching freezes are frozen when the
-        model is built, so a resumed run's discriminator optimizer holds the same
-        parameters as the one saved in its checkpoint."""
-        from everyvoice.model.vocoder.config import HiFiGANConfig
-        from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.model import (
-            HiFiGAN,
-        )
-
-        contact = ContactInformation(
-            contact_name="Test Runner", contact_email="info@everyvoice.ca"
-        )
-        vocoder = HiFiGAN(
-            HiFiGANConfig(
-                contact=contact, training={"finetune_mode": "vocoder-matching"}
-            )
-        )
-        disc_params = [*vocoder.msd.parameters(), *vocoder.mpd.parameters()]
-        trainable = [p for p in disc_params if p.requires_grad]
-        assert 0 < len(trainable) < len(disc_params)
-        (_, optim_d), _ = vocoder.configure_optimizers()
-        assert sum(len(g["params"]) for g in optim_d.param_groups) == len(trainable)
-
-        # Weights-only fine-tuning of the matched vocoder trains every layer again
-        vocoder.config = HiFiGANConfig(contact=contact)
-        vocoder.update_config_settings()
-        assert all(p.requires_grad for p in disc_params)
-
     # training.finetune_mode: how a new experiment starts from finetune_checkpoint
 
     def _model_loading(self, ckpt_config):

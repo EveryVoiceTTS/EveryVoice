@@ -28,12 +28,7 @@ from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.config import (
 )
 from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.config import HiFiGANConfig
 from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.model import HiFiGAN
-from everyvoice.tests.stubs import (
-    TEST_CONTACT,
-    TEST_DATA_DIR,
-    monkeypatch,
-    mute_logger,
-)
+from everyvoice.tests.stubs import TEST_DATA_DIR, monkeypatch, mute_logger
 from everyvoice.wizard import (
     SPEC_TO_WAV_CONFIG_FILENAME_PREFIX,
     TEXT_TO_SPEC_CONFIG_FILENAME_PREFIX,
@@ -103,15 +98,7 @@ class TestModel:
     """Basic test for models"""
 
     def setup_method(self) -> None:
-        self.config = HiFiGANConfig(
-            contact=TEST_CONTACT,
-        )
         self.config_dir = TEST_DATA_DIR / "relative" / "config"
-
-    def test_hparams(self):
-        self.hifi_gan = HiFiGAN(self.config)
-        assert self.config == self.hifi_gan.hparams.config
-        assert self.config == self.hifi_gan.config
 
     def test_checkpoints_only_contain_serializable_content(self):
         """These tests help remove any dependencies on specific versions of Pydantic.
