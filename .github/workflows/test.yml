@@ -44,6 +44,8 @@ jobs:
       - run: uv pip list
       - name: Make sure fs2 uv.lock is in sync
         run: cd everyvoice/model/feature_prediction/FastSpeech2_lightning && uv lock --check
+      - name: Make sure hfgl uv.lock is in sync
+        run: cd everyvoice/model/vocoder/HiFiGAN_iSTFT_lightning && uv lock --check
       - name: Make sure styletts2 uv.lock is in sync
         run: cd everyvoice/model/e2e/StyleTTS2_lightning && uv lock --check
       - name: Make sure the CLI stays fast
