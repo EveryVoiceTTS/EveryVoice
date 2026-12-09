@@ -293,14 +293,14 @@ class BaseTrainingConfig(PartialLoadConfig):
     )
     finetune_checkpoint: PossiblyRelativePath | None = Field(
         default=None,
-        description="Start this experiment from this checkpoint, as set by finetune_mode. To continue an interrupted run, use 'everyvoice train ... --auto-resume'.",
+        description="Start this experiment from this checkpoint, as set by finetune_mode. To continue an interrupted run, use 'everyvoice train ... --auto-resume' (CLI) or train(..., auto_resume=True) (API) instead.",
     )
     finetune_mode: Literal["weights-only", "full-state"] = Field(
         default="weights-only",
         description="How finetune_checkpoint is loaded when this experiment starts."
         " 'weights-only' loads its weights and starts the optimizer, learning rate schedule and step counter fresh."
         " 'full-state' also continues its optimizer, learning rate schedule, step and epoch, so max_steps and max_epochs count from the checkpoint's step."
-        " It also describes how this run trains, so it still applies when --auto-resume continues the run from its own last checkpoint.",
+        " It also describes how this run trains, so it still applies when auto-resume (--auto-resume or auto_resume=True) continues the run from its own last checkpoint.",
     )
     training_filelist: PossiblyRelativePath = Field(
         default="path/to/your/preprocessed/training_filelist.psv",

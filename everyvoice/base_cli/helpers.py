@@ -366,7 +366,7 @@ def train_base_command(
             logger.warning(textwrap.dedent("""
                 finetune_checkpoint now loads weights only by default; the optimizer, LR schedule and step counter restart at 0.
                 To keep them, set training.finetune_mode: full-state.
-                To continue a previous run, train in that run's experiment folder (same training.logger settings) with `everyvoice train ... --auto-resume`.
+                To continue a previous run, train in that run's experiment folder (same training.logger settings) with `everyvoice train ... --auto-resume` (CLI) or auto_resume=True (API).
                 """))
         # Finetune from Checkpoint
         log_restored_weights(finetune_ckpt)

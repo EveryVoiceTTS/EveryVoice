@@ -86,7 +86,7 @@ def resolve_resume_ckpt(
     last_ckpt = Path(last_ckpt)
     if not auto_resume and slurm_restarted():
         logger.info(
-            "Slurm requeued this job (SLURM_RESTART_COUNT > 0): resuming as if --auto-resume was passed."
+            "Slurm requeued this job (SLURM_RESTART_COUNT > 0): resuming as if --auto-resume or auto_resume=True was passed."
         )
         auto_resume = True
 
@@ -109,7 +109,7 @@ def resolve_resume_ckpt(
         else:
             raise ConfigError(
                 f"This experiment already has a checkpoint at '{last_ckpt}', and training would overwrite it. "
-                "To continue that run, pass --auto-resume. To start a new run, "
+                "To continue that run, pass --auto-resume (CLI) or auto_resume=True (API). To start a new run, "
                 "set a different training.logger.version or move the old checkpoint away."
             )
     return None
