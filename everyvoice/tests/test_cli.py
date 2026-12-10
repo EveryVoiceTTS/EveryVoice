@@ -44,6 +44,8 @@ from everyvoice.tests.stubs import (
 
 EV_DIR = Path(EV_FILE).parent
 
+pytestmark = pytest.mark.filterwarnings("ignore:.*GPU available but not used.*")
+
 
 def major_minor(version):
     v = Version(version)
