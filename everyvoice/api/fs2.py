@@ -46,6 +46,7 @@ for utterance in utterances:  # nothing runs until you iterate
 
 from everyvoice.model.feature_prediction.FastSpeech2_lightning.fs2.api import (
     SynthesisBatch,
+    SynthesisInput,
     Utterance,
     combine_chunks,
     load_config,
@@ -72,6 +73,7 @@ __all__ = [
     "unbatch",
     "combine_chunks",
     "write_to_files",
+    "SynthesisInput",
     "SynthesisBatch",
     "Utterance",
 ]
