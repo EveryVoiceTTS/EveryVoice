@@ -104,7 +104,7 @@ jobs:
           mkdir sox
           cd sox
           curl -O https://codeberg.org/sox_ng/sox_ng/releases/download/sox_ng-14.7.1.1/sox_ng-14.7.1.1-win64-exe.zip
-          unzip sox_ng-14.7.1.1-win64-exe.zip
+          unzip sox_ng-14.7.1.1-win64-exe.zip || python -m zipfile -e sox_ng-14.7.1.1-win64-exe.zip .
           mkdir bin
           cp sox_ng.exe bin/sox.exe
           echo "${{ github.workspace }}/sox/bin" >> $GITHUB_PATH
