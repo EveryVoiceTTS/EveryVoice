@@ -12,13 +12,13 @@ from typing import Annotated
 
 import typer
 
-"""Shorthand for setting the typer option parameters to get an existing file."""
 typer_file_option = partial(typer.Option, exists=True, dir_okay=False, file_okay=True)
+"""Shorthand for setting the typer option parameters to get an existing file."""
 
-"""Shorthand for setting the tyhper option parameters to get an existing directory"""
 typer_directory_option = partial(
     typer.Option, exists=True, dir_okay=True, file_okay=False
 )
+"""Shorthand for setting the typer option parameters to get an existing directory"""
 
 """Shorthand for setting the typer argument parameters to get an existing file."""
 typer_file_argument = partial(
