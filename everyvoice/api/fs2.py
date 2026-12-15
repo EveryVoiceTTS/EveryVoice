@@ -11,6 +11,8 @@ the EveryVoice new-project wizard:
 
 From there, you can start using the API, which largely parallels the CLI
 
+Usage:
+
 from everyvoice.api import fs2, hfgl
 # preprocess and train
 config = fs2.load_config("config/everyvoice-text-to-spec.yaml")
@@ -33,6 +35,8 @@ for utterance in fs2.synthesize(model, texts, vocoder=vocoder):
 fs2.synthesize_to_files(model, texts, "output_dir", ["wav"], vocoder=vocoder)
 
 # the same pipeline step by step, e.g., to work on whole batches
+# Note that EveryVoice automatically splits long inputs into chunks for improved
+# naturalness: fs2.text_to_spec() splits inputs and fs2.combine_chunks() combines results
 batches = fs2.text_to_spec(model, texts)  # spectrograms, by batches of chunks
 batches = fs2.spec_to_wav(batches, vocoder)  # optional: generate waveforms
 utterances = fs2.unbatch(batches)  # one Utterance per chunk
