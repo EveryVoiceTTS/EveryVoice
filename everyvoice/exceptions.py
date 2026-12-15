@@ -1,19 +1,22 @@
-class InvalidConfiguration(Exception):
-    def __init__(self, msg):
-        super().__init__(self)
-        self.msg = msg
-
-    def __str__(self):
-        return self.msg
-
-
-class ConfigError(Exception):
+class EveryVoiceError(Exception):
     pass
 
 
-class OutOfVocabularySymbolError(Exception):
+class ConfigError(EveryVoiceError):
     pass
 
 
-class BadDataError(Exception):
+class OutOfVocabularySymbolError(EveryVoiceError):
+    pass
+
+
+class BadDataError(EveryVoiceError):
+    pass
+
+
+class ModelError(EveryVoiceError):
+    pass
+
+
+class DependencyError(EveryVoiceError):
     pass

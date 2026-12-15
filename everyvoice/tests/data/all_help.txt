@@ -79,7 +79,7 @@
 
  Usage: root evaluate [OPTIONS]
 
-                                          Evalution help
+                                          Evaluation help
 
  This command will evaluate an audio file, or a folder containing multiple audio files. Currently
  this is done by calculating the metrics from Kumar et. al. 2023. We will report the predicted
@@ -151,7 +151,7 @@
 
  Usage: root demo [OPTIONS] {checkpoint}
 
- Launch an interactive Gradio demo for any EveryVoice model.
+ Launch an interactive Gradio demo for any EveryVoice model
 
  The model type is detected automatically from the checkpoint. Pass a single checkpoint for
  StyleTTS2 (text-to-wav) models:
@@ -286,7 +286,7 @@
 
  Usage: root export spec-to-wav [OPTIONS] {model_path}
 
- Export your spec-to-wav model.
+ Export and optimize a spec-to-wav model checkpoint for inference
 
                                             Important!
 
@@ -415,11 +415,18 @@
 
  Usage: root preprocess text-to-spec [OPTIONS] {config_file}
 
- Preprocess data for a FastSpeech2 text-to-spec model.
+ Preprocess data for text-to-spec (FastSpeech2) training
+
+                                          Preprocess Help
+
+ This command will preprocess all of the data you need for use with EveryVoice.
+
+ By default every step of the preprocessor will be done by running:
 
  everyvoice preprocess text-to-spec config/everyvoice-text-to-spec.yaml
 
- To run only specific steps:
+ If you only want to process specific things, you can run specific commands by adding them as
+ options for example:
 
  everyvoice preprocess text-to-spec config/everyvoice-text-to-spec.yaml -s energy -s pitch
 
@@ -448,7 +455,7 @@
 
  Usage: root preprocess spec-to-wav [OPTIONS] {config_file}
 
- Preprocess data for a HiFiGAN spec-to-wav model.
+ Preprocess data for spec-to-wav (HiFiGAN) training
 
  everyvoice preprocess spec-to-wav config/everyvoice-spec-to-wav.yaml
 
@@ -474,7 +481,7 @@
 
  Usage: root preprocess text-to-wav [OPTIONS] {config_file}
 
- Preprocess data for a StyleTTS2 text-to-wav model.
+ Preprocess data for text-to-wav (StyleTTS2) training
 
  everyvoice preprocess text-to-wav config/everyvoice-text-to-wav.yaml
 
@@ -521,7 +528,7 @@
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ──────────────────────────────────────────────────────────────────────────────────────╮
 │ text-to-spec  Train your Text-to-Spec (FastSpeech2) model                                       │
-│ spec-to-wav   Train your Spec-to-Wav (HiFiGAN) model                                            │
+│ spec-to-wav   Train your spec-to-wav (HiFiGAN) model                                            │
 │ text-to-wav   Train an end-to-end (StyleTTS2) model                                             │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 
@@ -530,7 +537,9 @@
 
  Usage: root train text-to-spec [OPTIONS] {config_file}
 
- Train your text-to-spec model.  For example:
+ Train your Text-to-Spec (FastSpeech2) model
+
+ For example:
 
  everyvoice train text-to-spec config/everyvoice-text-to-spec.yaml
 
@@ -555,6 +564,7 @@
 │ --auto-resume                 Continue this experiment from its last checkpoint if it has one;  │
 │                               otherwise start a new run. Enabled automatically when Slurm       │
 │                               requeues the job.                                                 │
+│ --debug        -D             Display debugging information                                     │
 │ --help         -h             Show this message and exit.                                       │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 
@@ -563,7 +573,9 @@
 
  Usage: root train spec-to-wav [OPTIONS] {config_file}
 
- Train your spec-to-wav model.  For example:
+ Train your spec-to-wav (HiFiGAN) model
+
+ For example:
 
  everyvoice train spec-to-wav config/everyvoice-spec-to-wav.yaml
 
@@ -588,6 +600,7 @@
 │ --auto-resume                 Continue this experiment from its last checkpoint if it has one;  │
 │                               otherwise start a new run. Enabled automatically when Slurm       │
 │                               requeues the job.                                                 │
+│ --debug        -D             Display debugging information                                     │
 │ --help         -h             Show this message and exit.                                       │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 
@@ -596,7 +609,9 @@
 
  Usage: root train text-to-wav [OPTIONS] {config_file}
 
- Train an end-to-end text-to-speech model. For example:
+ Train an end-to-end (StyleTTS2) model
+
+ For example:
 
  everyvoice train text-to-wav config/everyvoice-text-to-wav.yaml --mode first
 
@@ -629,6 +644,7 @@
 │                                                 checkpoint if it has one; otherwise start a new │
 │                                                 run. Enabled automatically when Slurm requeues  │
 │                                                 the job.                                        │
+│ --debug        -D                               Display debugging information                   │
 │ --help         -h                               Show this message and exit.                     │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 
@@ -657,7 +673,7 @@
 │ from-text    Given some text and a trained model, generate some audio. i.e. perform typical     │
 │              speech synthesis                                                                   │
 │ from-spec    Given some Mel spectrograms and a trained model, generate some audio. i.e. perform │
-│              copy synthesis.                                                                    │
+│              copy synthesis                                                                     │
 │ text-to-wav  Synthesize audio from text using a trained StyleTTS2 model                         │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 
@@ -690,7 +706,7 @@
 │ --language                   -l      <str>        Specify which language to use in a            │
 │                                                   multilingual system. [requires --text]        │
 │ --duration-control           -D      <float>      Control the speaking rate of the synthesis.   │
-│                                                   Set a value to multily the durations by,      │
+│                                                   Set a value to multiply the durations by, so  │
 │                                                   lower numbers produce quicker speaking rates, │
 │                                                   larger numbers produce slower speaking rates. │
 │                                                   Default is 1.0                                │
@@ -714,7 +730,7 @@
 │                                                   provided by repeating --output-type.          │
 │                                                                                                 │
 │                                                   'wav' is the default and will synthesize to a │
-│                                                   playable audio file. Requires --vocoder-path. │
+│                                                   playable audio file. Requires --vocoder.      │
 │                                                                                                 │
 │                                                   'spec' will generate predicted Mel            │
 │                                                   spectrograms. Tensors are Mel band-oriented   │
@@ -734,12 +750,12 @@
 │                                                   Offline HTML ReadAlong that can be further    │
 │                                                   edited in the ReadAlong Studio Editor, and    │
 │                                                   opened by itself. Also implies '--output-type │
-│                                                   wav'. Requires --vocoder-path.                │
+│                                                   wav'. Requires --vocoder.                     │
 │                                                   [default: wav]                                │
 │ --teacher-forcing-directory  -T      <directory>  ADVANCED. The path to preprocessed folder     │
 │                                                   containing spec and duration folders to use   │
 │                                                   for teacher-forcing the synthesized outputs.  │
-│ --vocoder-path               -v      <file>       The path to a trained vocoder (aka            │
+│ --vocoder                    -V      <file>       The path to a trained vocoder (aka            │
 │                                                   spec-to-wav model).                           │
 │ --batch-size                 -b      <int>        Batch size.                                   │
 │                                                   [default: 4]                                  │
@@ -760,25 +776,25 @@
 
  Usage: root synthesize from-spec [OPTIONS]
 
- Given some Mel spectrograms and a trained model, generate some audio. i.e. perform copy
- synthesis.
+ Given some Mel spectrograms and a trained model, generate some audio. i.e. perform copy synthesis
 
 ╭─ Options ───────────────────────────────────────────────────────────────────────────────────────╮
-│ *  --input          -i                        <file>  The path to a torch file containing Mel   │
-│                                                       band-oriented spectral features [K (Mel   │
-│                                                       bands), T (frames)]                       │
-│                                                       [required]                                │
-│ *  --model          -m                        <file>  The path to a trained EveryVoice          │
-│                                                       spec-to-wav model (i.e., a vocoder)       │
-│                                                       [required]                                │
-│    --time-oriented      --no-time-oriented            By default, EveryVoice assumes your       │
-│                                                       spectrograms are of the shape [K (Mel     │
-│                                                       bands), T (frames)]. If instead your      │
-│                                                       spectrograms are of shape [T (frames), K  │
-│                                                       (Mel bands)] then please add this flag to │
-│                                                       transpose the dimensions.                 │
-│                                                       [default: no-time-oriented]               │
-│    --help           -h                                Show this message and exit.               │
+│ *  --input            -i                           <file>  The path to a torch file containing  │
+│                                                            Mel band-oriented spectral features  │
+│                                                            [K (Mel bands), T (frames)]          │
+│                                                            [required]                           │
+│ *  --vocoder,--model  -V,-m                        <file>  The path to a trained EveryVoice     │
+│                                                            spec-to-wav model (i.e., a vocoder)  │
+│                                                            [required]                           │
+│    --time-oriented           --no-time-oriented            By default, EveryVoice assumes your  │
+│                                                            spectrograms are of the shape [K     │
+│                                                            (Mel bands), T (frames)]. If instead │
+│                                                            your spectrograms are of shape [T    │
+│                                                            (frames), K (Mel bands)] then please │
+│                                                            add this flag to transpose the       │
+│                                                            dimensions.                          │
+│                                                            [default: no-time-oriented]          │
+│    --help             -h                                   Show this message and exit.          │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
@@ -786,7 +802,7 @@
 
  Usage: root synthesize text-to-wav [OPTIONS] {model_path}
 
- Synthesize audio from text using a trained StyleTTS2 model.
+ Synthesize audio from text using a trained StyleTTS2 model
 
  Examples:
 
@@ -880,7 +896,7 @@
 │ --help  -h        Show this message and exit.                                                   │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ──────────────────────────────────────────────────────────────────────────────────────╮
-│ text-to-wav  Download pretrained weights for StyleTTS2 training                                 │
+│ text-to-wav  Download StyleTTS2 pretrained model weights from HuggingFace                       │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
@@ -888,7 +904,7 @@
 
  Usage: root fetch-pretrained text-to-wav [OPTIONS] {config_file}
 
- Download StyleTTS2 pretrained model weights from HuggingFace.
+ Download StyleTTS2 pretrained model weights from HuggingFace
 
  Run this command on a node with internet access before submitting a GPU training job.  The files
  are stored in the HuggingFace hub cache and are reused automatically by everyvoice train

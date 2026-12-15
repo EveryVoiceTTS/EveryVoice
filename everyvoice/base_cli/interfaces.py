@@ -12,13 +12,13 @@ from typing import Annotated
 
 import typer
 
-"""Shorthand for setting the typer option parameters to get an existing file."""
 typer_file_option = partial(typer.Option, exists=True, dir_okay=False, file_okay=True)
+"""Shorthand for setting the typer option parameters to get an existing file."""
 
-"""Shorthand for setting the tyhper option parameters to get an existing directory"""
 typer_directory_option = partial(
     typer.Option, exists=True, dir_okay=True, file_okay=False
 )
+"""Shorthand for setting the typer option parameters to get an existing directory"""
 
 """Shorthand for setting the typer argument parameters to get an existing file."""
 typer_file_argument = partial(
@@ -105,6 +105,9 @@ def train_base_command_interface(
             "--auto-resume",
             help="Continue this experiment from its last checkpoint if it has one; otherwise start a new run. Enabled automatically when Slurm requeues the job.",
         ),
+    ] = False,
+    debug: Annotated[
+        bool, typer.Option("--debug", "-D", help="Display debugging information")
     ] = False,
 ):
     pass

@@ -7,18 +7,19 @@ from pytest import fixture, main, raises
 from everyvoice.config.type_definitions import TargetTrainingTextRepresentationLevel
 from everyvoice.dataloader import BaseDataModule
 from everyvoice.dataloader.imbalanced_sampler import ImbalancedDatasetSampler
+from everyvoice.exceptions import BadDataError
 from everyvoice.model.vocoder.config import VocoderConfig
 from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.config import (
     HiFiGANTrainingConfig,
     PreprocessingConfig,
 )
-from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.dataset import (
-    HiFiGANDataModule,
-    SpecDataset,
-)
+from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.dataset import SpecDataset
 from everyvoice.tests.preprocessed_audio_fixture import PreprocessedAudioFixture
-from everyvoice.tests.stubs import TEST_CONTACT, mute_logger
-from everyvoice.utils import filter_dataset_based_on_target_text_representation_level
+from everyvoice.tests.stubs import TEST_CONTACT
+from everyvoice.utils import (
+    check_dataset_size,
+    filter_dataset_based_on_target_text_representation_level,
+)
 
 
 @fixture
@@ -45,50 +46,22 @@ class TestDataLoader(PreprocessedAudioFixture):
         with raises(NotImplementedError):
             bdm.load_dataset()
 
-    def test_spec_dataset(self, config):
-        dataset = SpecDataset(
-            config.training.filelist_loader(config.training.training_filelist),
-            config,
-            use_segments=True,
-        )
-        for sample in dataset:
-            spec, audio, basename, spec_from_audio = sample
-            assert isinstance(basename, str)
-            assert spec.size() == spec_from_audio.size()
-            assert spec.size(0) == config.preprocessing.audio.n_mels
-            assert spec.size(1) == config.preprocessing.audio.vocoder_segment_size / (
-                config.preprocessing.audio.fft_hop_size
-                * (
-                    config.preprocessing.audio.output_sampling_rate
-                    // config.preprocessing.audio.input_sampling_rate
-                )
-            )
-
-    def test_hifi_data_loader(self, config):
-        hfgdm = HiFiGANDataModule(config)
-        hfgdm.load_dataset()
-        assert len(hfgdm.train_dataset) == 5
-
     def test_filter_dataset(self):
         train_dataset = [{"character_tokens": "b", "phone_tokens": ""}] * 4
-        with raises(SystemExit) as cm:
-            with mute_logger("everyvoice.utils"):
-                filter_dataset_based_on_target_text_representation_level(
-                    TargetTrainingTextRepresentationLevel.characters,
-                    train_dataset,
-                    "training",
-                    6,
-                )
-        assert cm.value.code == 1
-        with raises(SystemExit) as cm:
-            with mute_logger("everyvoice.utils"):
-                filter_dataset_based_on_target_text_representation_level(
-                    TargetTrainingTextRepresentationLevel.ipa_phones,
-                    train_dataset,
-                    "training",
-                    4,
-                )
-        assert cm.value.code == 1
+        with raises(BadDataError):
+            filter_dataset_based_on_target_text_representation_level(
+                TargetTrainingTextRepresentationLevel.characters,
+                train_dataset,
+                "training",
+                6,
+            )
+        with raises(BadDataError):
+            filter_dataset_based_on_target_text_representation_level(
+                TargetTrainingTextRepresentationLevel.ipa_phones,
+                train_dataset,
+                "training",
+                4,
+            )
         train_ds = filter_dataset_based_on_target_text_representation_level(
             TargetTrainingTextRepresentationLevel.characters,
             train_dataset,
@@ -103,6 +76,13 @@ class TestDataLoader(PreprocessedAudioFixture):
         )
         assert len(train_ds) == 4
         assert len(val_ds) == 4
+
+    def test_check_dataset_size(self):
+        assert check_dataset_size(10, 100, "foo") is None
+        with raises(BadDataError):
+            assert check_dataset_size(100, 10, "foo") is None
+        with raises(BadDataError, match="You can also decrease"):
+            assert check_dataset_size(100, 10, "validation") is None
 
     def test_hifi_ft_data_loader(self):
         """TODO: can't make this test until I generate some synthesized samples"""

@@ -9,6 +9,8 @@ from typing import Annotated, Any
 
 import typer
 
+from everyvoice.utils import check_file_not_empty
+
 from . import command, default_typer_args
 from .interfaces import typer_file_argument
 
@@ -27,21 +29,27 @@ def summarize_statedict(ckpt: dict) -> dict:
     return model_keys
 
 
-def load_checkpoint(model_path: Path, minimal=True) -> dict[str, Any]:
+def load_checkpoint(
+    model_path: Path, minimal: bool = True, device: Any = None
+) -> dict[str, Any]:
     """
-    Loads a checkpoint and performs minor clean up of the checkpoint.
-    Removes the `optimizer_states`'s `state` and `param_groups`'s `params`.
-    Removes `state_dict` from the checkpoint.
+    Load a checkpoint.
+
+    Args:
+        model_path: checkpoint/model path
+        minimal: if set, perform minor clean up of the checkpoint.
+                 Remove the `optimizer_states`'s `state` and `param_groups`'s `params`.
+                 Remove `state_dict` from the checkpoint.
+        device (torch.device|None): load to device, CPU if None
     """
+    check_file_not_empty(model_path)
+
     import torch
 
-    # torch.load on en empty file yields a core dump, avoid that with an early check
-    if not model_path.exists() or model_path.stat().st_size == 0:
-        raise ValueError(f"Model {model_path} does not exist or is empty")
+    if device is None:
+        device = torch.device("cpu")
 
-    checkpoint = torch.load(
-        model_path, map_location=torch.device("cpu"), weights_only=True
-    )
+    checkpoint = torch.load(model_path, map_location=device, weights_only=True)
 
     if minimal:
         # Some clean up of useless stuff.
@@ -98,7 +106,7 @@ def summarize_hfgl_generator_model(model_path: Path, checkpoint: dict) -> None:
     )
 
     device = torch.device("cpu")
-    vocoder_model, vocoder_config = load_hifigan_from_checkpoint(checkpoint, device)
+    vocoder_model = load_hifigan_from_checkpoint(checkpoint, device)
 
     print(summary(vocoder_model, None, verbose=0))
 

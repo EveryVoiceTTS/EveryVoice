@@ -53,16 +53,37 @@ def resolve_split_params(
     )
 
 
-def chunk_text(  # noqa: C901
+def chunk_text(
     text: str,
     desired_length: int = 100,
     max_length: int = 200,
     strong_boundaries: str = "!?.",
     weak_boundaries: str = ":;,",
-):
+) -> list[str]:
     """
     Split text into chunks of approximately `desired_length`,
     trying to preserve sentence boundaries (!?.), with commas as lower-priority fallbacks.
+    """
+    return [
+        chunk
+        for chunk, _space_after in chunk_text_with_spacing(
+            text, desired_length, max_length, strong_boundaries, weak_boundaries
+        )
+    ]
+
+
+def chunk_text_with_spacing(  # noqa: C901
+    text: str,
+    desired_length: int = 100,
+    max_length: int = 200,
+    strong_boundaries: str = "!?.",
+    weak_boundaries: str = ":;,",
+) -> list[tuple[str, bool]]:
+    """
+    Split text into chunks as chunk_text() does, and tell how to join them back.
+
+    Returns: a (chunk, space_after) pair for each chunk, where space_after says
+        whether text had whitespace between this chunk and the next one.
     """
     # Validate arguments
     assert desired_length < max_length
@@ -147,6 +168,27 @@ def chunk_text(  # noqa: C901
     if current.strip():
         chunks.append(current.strip())
 
+    # Each chunk is a stripped slice of text, and only whitespace separates
+    # consecutive chunks, so searching from the end of the previous chunk finds
+    # exactly where each one is.
+    spans = []
+    search_from = 0
+    for chunk in chunks:
+        start = text.index(chunk, search_from)
+        search_from = start + len(chunk)
+        spans.append((chunk, start, search_from))
+
     # Final filtering
     non_lexical = rf"^[\s{re.escape(strong_boundaries + weak_boundaries)}]*$"
-    return [chunk for chunk in chunks if chunk and not re.match(non_lexical, chunk)]
+    kept = [span for span in spans if span[0] and not re.match(non_lexical, span[0])]
+
+    # space_after: whether there is whitespace in text between a chunk and the next
+    result = []
+    for i, (chunk, _start, end) in enumerate(kept):
+        if i + 1 < len(kept):
+            next_start = kept[i + 1][1]
+            space_after = bool(re.search(r"\s", text[end:next_start]))
+        else:
+            space_after = False
+        result.append((chunk, space_after))
+    return result

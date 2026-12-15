@@ -1,5 +1,6 @@
 import enum
 import json
+import logging
 import os
 import re
 import tempfile
@@ -11,13 +12,15 @@ import typer
 from pytest import fixture, raises
 from typer.testing import CliRunner
 
+import everyvoice.demo.app
 from everyvoice.cli import app
-from everyvoice.demo.app import create_demo_app
+from everyvoice.demo.app import create_demo_app, require_ffmpeg
 from everyvoice.tests.stubs import (
     TEST_DATA_DIR,
     flatten_log,
     mock_function_placeholder,
     mock_function_placeholder2,
+    patch_logger,
 )
 
 
@@ -27,7 +30,7 @@ class TestDemo:
     def setup_runner(self):
         self.runner = CliRunner()
 
-    def test_demo_with_bad_args(self):
+    def test_demo_with_bad_args(self, dummy_fp_path):
         # No checkpoint → help message
         result = self.runner.invoke(app, ["demo"])
         # Exit code for no-arg-is-help is 0 with click<=8.1.8 and typer<=0.23.2,
@@ -37,19 +40,26 @@ class TestDemo:
         assert "Usage: root demo [OPTIONS]" in flatten_log(result.output)
 
         # Invalid --output-format value
-        result = self.runner.invoke(
-            app,
-            [
-                "demo",
-                os.devnull,
-                "--vocoder",
-                os.devnull,
-                "--output-format",
-                "not-a-format",
-            ],
-        )
+        result = self.runner.invoke(app, ["demo", "--output-format", "not-a-format"])
         assert result.exit_code != 0
         assert "Invalid value" in flatten_log(result.output)
+
+        # Missing checkpoint
+        result = self.runner.invoke(app, ["demo", "--output-format", "wav"])
+        assert result.exit_code != 0
+        assert "Missing argument 'checkpoint'" in flatten_log(result.output)
+
+        # Empty checkpoint gives a clean exit, not a seg fault
+        result = self.runner.invoke(app, ["demo", os.devnull])
+        assert result.exit_code != 0
+        assert "is empty" in flatten_log(result.output)
+
+        # Empty vocoder gives a clean exit
+        result = self.runner.invoke(
+            app, ["demo", str(dummy_fp_path), "--vocoder", os.devnull]
+        )
+        assert result.exit_code != 0
+        assert "is empty" in flatten_log(result.output)
 
     EMPTY_DEMO_ARGS: dict[str, Any] = {
         "languages": [],
@@ -83,7 +93,7 @@ class TestDemo:
 
     def test_demo_with_bad_models(self) -> None:
         devnull = Path(os.devnull)
-        with raises(ValueError, match="It does not appear to be a valid checkpoint"):
+        with raises(ValueError, match="Error loading"):
             create_demo_app(devnull, devnull, **self.EMPTY_DEMO_ARGS, outputs=["wav"])  # type: ignore[arg-type]
 
         with raises(ValueError, match="maybe it's not actually a HiFiGAN model"):
@@ -107,6 +117,20 @@ class TestDemo:
                 **self.EMPTY_DEMO_ARGS,  # type: ignore[arg-type]
                 outputs=["wav"],
             )
+
+    def test_no_ffmpeg(self, monkeypatch, caplog):
+        monkeypatch.setenv("PATH", "/foo/bar/bin")
+        with (
+            raises(SystemExit),
+            patch_logger(everyvoice.demo.app),
+            caplog.at_level(logging.ERROR, logger="UnitTesting"),
+        ):
+            require_ffmpeg()
+        assert "ffmpeg not found" in caplog.text
+
+    def test_ffmpeg(self):
+        # no exception raised means ffmpeg is found and the test passes
+        require_ffmpeg()
 
     def mock_create_demo_app(self, *_args, **_kwargs):
         class MockCreateDemoApp:
@@ -177,7 +201,7 @@ class TestDemo:
 
     def mock_demo_load_model_from_checkpoint(
         *_arg, **kwargs
-    ) -> tuple:  # [FastSpeech2, torch.nn.Module, dict, torch.device]:
+    ) -> tuple:  # [FastSpeech2, torch.nn.Module, torch.device]:
         print(
             "mock_demo_load_model_from_checkpoint called with args:",
             _arg,
@@ -189,7 +213,7 @@ class TestDemo:
             lang2id = {"default": 0}
             speaker2id = {"default": 0}
 
-        return model, {}, {}, "cpu"  # Mock return values for the test
+        return model, {}, "cpu"  # Mock return values for the test
 
     def test_create_demo_app_with_ui_config_file(
         self, stubbed_model, stubbed_vocoder
@@ -438,7 +462,7 @@ class TestDemo:
                 ["default"],
             )
 
-    def test_demo_dispatch_styletts2_rejects_vocoder_flag(self):
+    def test_demo_dispatch_styletts2_rejects_vocoder_flag(self, dummy_vocoder_path):
         """Passing --vocoder with a StyleTTS2 checkpoint should produce a clear error."""
         with tempfile.TemporaryDirectory() as tmpdir_str:
             import torch
@@ -456,8 +480,7 @@ class TestDemo:
                 },
                 fake_ckpt,
             )
-            fake_vocoder = tmpdir / "hifigan.ckpt"
-            fake_vocoder.touch()
+            fake_vocoder = dummy_vocoder_path
 
             result = self.runner.invoke(
                 app,

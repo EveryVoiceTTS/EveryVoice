@@ -6,18 +6,18 @@ inferring information from the function signature while still keeping code DRY.
 """
 
 import os
-import sys
 import textwrap
 from pathlib import Path
 from pprint import pformat
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from deepdiff import DeepDiff
 from pydantic import ValidationError
 
 from everyvoice import logger
+from everyvoice.base_cli.checkpoint import load_checkpoint
 from everyvoice.config.type_definitions import TargetTrainingTextRepresentationLevel
-from everyvoice.exceptions import InvalidConfiguration
+from everyvoice.exceptions import ConfigError, ModelError
 from everyvoice.model.e2e.config import StyleTTS2Config
 from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.lightning import (
     StyleTTS2,
@@ -38,6 +38,9 @@ from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.model import HiFiGAN
 from everyvoice.utils import update_config_from_cli_args
 
 MODEL_CONFIGS = [FastSpeech2Config, HiFiGANConfig]
+
+if TYPE_CHECKING:
+    from everyvoice.preprocessor import Preprocessor
 
 
 def load_unknown_config(
@@ -76,15 +79,14 @@ def load_config_base_command(
     # Must include the above in model-specific command
     config_args: list[str],
     config_file: Path,
-):
+) -> StyleTTS2Config | FastSpeech2Config | HiFiGANConfig:
 
     try:
         config = model_config.load_config_from_path(config_file)
-    except ValidationError as error:
+    except ValidationError:
         # NOTE: To trigger this error handling code from the command line,
         # provide a mismatched config file, e.g.:
         #   `everyvoice preprocess  config/everyvoice-spec-to-wav.yaml`
-        import sys
 
         for config_type in (
             StyleTTS2Config,
@@ -95,47 +97,52 @@ def load_config_base_command(
                 config = config_type.load_config_from_path(  # type: ignore[attr-defined]
                     config_file
                 )
-                logger.error(
-                    f"We are expecting a {model_config.__name__} but it looks like you provided a {config_type.__name__}"
+                raise ConfigError(
+                    f"We are expecting a {model_config.__name__} but it looks like '{config_file}' is a {config_type.__name__}"
                 )
-                sys.exit(1)
             except ValidationError:
                 pass
-
-        logger.error(f"there was a problem with your config file:\n{error}")
-        sys.exit(1)
+        else:
+            raise
+    except Exception as error:
+        raise ConfigError(
+            f"there was a problem with your config file '{config_file}':\n{error}"
+        ) from error
 
     update_config_from_cli_args(config_args, config)
     return config
 
 
 def preprocess_base_command(
-    model_config: type[StyleTTS2Config] | type[FastSpeech2Config] | type[HiFiGANConfig],
+    config: StyleTTS2Config | FastSpeech2Config | HiFiGANConfig,
     steps: list[str],
     # Must include the above in model-specific command
-    config_args: list[str],
-    config_file: Path,
     cpus: int,
     overwrite: bool,
     debug: bool,
-):
+) -> tuple["Preprocessor", list[str]]:
+    """Base command for preprocess commands in submodules
+
+    Returns:
+        processor (Preprocessor): the Preprocessor created and used
+        processed (list[str]): the steps actually processed
+    """
     from everyvoice.preprocessor import Preprocessor
 
-    config = load_config_base_command(model_config, config_args, config_file)
     preprocessor = Preprocessor(config)
     if (
         (isinstance(config, (FastSpeech2Config, StyleTTS2Config)))
         and config.model.target_text_representation_level
         == TargetTrainingTextRepresentationLevel.phonological_features
     ):
-        steps.append("pfs")
+        steps = [*steps, "pfs"]
     preprocessor.preprocess(
         cpus=cpus,
         overwrite=overwrite,
         to_process=steps,
         debug=debug,
     )
-    return preprocessor, config, steps
+    return preprocessor, steps
 
 
 def save_configuration_to_log_dir(
@@ -164,7 +171,7 @@ def save_configuration_to_log_dir(
 
 
 def train_base_command(
-    model_config: type[StyleTTS2Config] | type[FastSpeech2Config] | type[HiFiGANConfig],
+    config: StyleTTS2Config | FastSpeech2Config | HiFiGANConfig,
     data_module: (
         type[StyleTTS2DataModule]
         | type[FastSpeech2DataModule]
@@ -173,8 +180,6 @@ def train_base_command(
     model: type[StyleTTS2] | type[FastSpeech2] | type[HiFiGAN],
     monitor: str,
     # Must include the above in model-specific command
-    config_args: list[str],
-    config_file: Path,
     accelerator: str,
     devices: str,
     nodes: int,
@@ -192,8 +197,6 @@ def train_base_command(
         resolve_resume_ckpt,
         save_requeue_ckpt_to_last,
     )
-
-    config = load_config_base_command(model_config, config_args, config_file)
 
     save_configuration_to_log_dir(config)
 
@@ -279,11 +282,11 @@ def train_base_command(
         plugins=[atomic_checkpoint_io(TorchCheckpointIO)],
     )
     save_requeue_ckpt_to_last(trainer, last_ckpt_callback)
-    data = data_module(config)
+    data = data_module(config)  # type: ignore[arg-type]
 
     # Continue this experiment from its own last checkpoint
     if resume_ckpt is not None:
-        model_obj = model(config, **model_kwargs)
+        model_obj = model(config, **model_kwargs)  # type: ignore[arg-type]
         tensorboard_logger.log_hyperparams(config.model_dump())
         fit_from_full_state(trainer, model_obj, data, resume_ckpt, config)
         return
@@ -291,24 +294,22 @@ def train_base_command(
     finetune_ckpt = config.training.finetune_checkpoint
     finetune_mode = config.training.finetune_mode
     if finetune_ckpt is not None and not os.path.exists(finetune_ckpt):
-        logger.error(f"finetune_checkpoint '{finetune_ckpt}' does not exist.")
-        sys.exit(1)
+        raise ModelError(f"finetune_checkpoint '{finetune_ckpt}' does not exist.")
     # Train from Scratch
     if finetune_ckpt is None:
         if finetune_mode == "vocoder-matching":
-            logger.error(
+            raise ConfigError(
                 "training.finetune_mode: vocoder-matching starts from a trained vocoder: "
                 "set training.finetune_checkpoint to its checkpoint."
             )
-            sys.exit(1)
-        model_obj = model(config, **model_kwargs)
+        model_obj = model(config, **model_kwargs)  # type: ignore[arg-type]
         logger.info(f"Model's architecture\n{model_obj}")
         tensorboard_logger.log_hyperparams(config.model_dump())
         trainer.fit(model_obj, data)
     elif finetune_mode == "full-state":
         # Start a new experiment continuing another run's full training state
         logger.info(f"Continuing the full training state in '{finetune_ckpt}'")
-        model_obj = model(config, **model_kwargs)
+        model_obj = model(config, **model_kwargs)  # type: ignore[arg-type]
         tensorboard_logger.log_hyperparams(config.model_dump())
         fit_from_full_state(
             trainer, model_obj, data, finetune_ckpt, config, from_finetune_ckpt=True
@@ -316,9 +317,8 @@ def train_base_command(
     else:
         try:
             model_obj = model.load_from_checkpoint(finetune_ckpt)
-        except (TypeError, ValidationError) as e:
-            logger.error(f"Unable to load {finetune_ckpt}: {e}")
-            sys.exit(1)
+        except Exception as e:
+            raise ModelError(f"Unable to load checkpoint '{finetune_ckpt}': {e}") from e
         logger.info(f"Model's architecture\n{model_obj}")
         # Check if the trainer has changed (but ignore subdir since it is specific to the run)
         if isinstance(model_obj, StyleTTS2) or isinstance(config, StyleTTS2Config):
@@ -344,7 +344,7 @@ def train_base_command(
         if "types_changed" in optimizer_diff:
             optimizer_config_diff += list(optimizer_diff["types_changed"].items())
         if model_config_diff:
-            raise InvalidConfiguration(textwrap.dedent(f"""
+            raise ConfigError(textwrap.dedent(f"""
                 Sorry, you are a trying to fine-tune a model with a different architecture defined in your configuration than was used during pre-training.
 
                 Please fix your configuration or use a different model.
@@ -366,7 +366,7 @@ def train_base_command(
             logger.warning(textwrap.dedent("""
                 finetune_checkpoint now loads weights only by default; the optimizer, LR schedule and step counter restart at 0.
                 To keep them, set training.finetune_mode: full-state.
-                To continue a previous run, train in that run's experiment folder (same training.logger settings) with `everyvoice train ... --auto-resume`.
+                To continue a previous run, train in that run's experiment folder (same training.logger settings) with `everyvoice train ... --auto-resume` (CLI) or auto_resume=True (API).
                 """))
         # Finetune from Checkpoint
         log_restored_weights(finetune_ckpt)
@@ -432,13 +432,12 @@ def check_resume_compatible(
                 "start a new experiment with "
                 f"training.finetune_checkpoint set to '{ckpt_path}' to load only its weights."
             )
-        logger.error(
+        raise ConfigError(
             f"Your configuration changes settings that can't change when training continues "
             f"from the full training state in '{ckpt_path}':\n{changes}\n"
             "The checkpoint's optimizer and learning rate schedule are restored as they are. "
             f"Either revert these settings, or {way_out}"
         )
-        sys.exit(1)
 
     other_changes = DeepDiff(
         ckpt_config.training.model_dump(
@@ -470,7 +469,7 @@ def fit_from_full_state(
 
     from everyvoice.base_cli.checkpoint_resume import check_training_left
 
-    ckpt = torch.load(ckpt_path, map_location=torch.device("cpu"), weights_only=True)
+    ckpt = load_checkpoint(ckpt_path, device=torch.device("cpu"), minimal=False)
     check_resume_compatible(
         type(config).from_checkpoint_dump(ckpt["hyper_parameters"]["config"]),
         config,

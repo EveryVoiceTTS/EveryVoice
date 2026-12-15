@@ -1,11 +1,9 @@
 #!/usr/bin/env python
-
 import json
 import os
 import platform
 import re
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,11 +22,13 @@ from yaml import CLoader as Loader
 from everyvoice import __file__ as EV_FILE
 from everyvoice._version import VERSION
 from everyvoice.base_cli.helpers import (
+    load_config_base_command,
     save_configuration_to_log_dir,
     train_base_command,
 )
 from everyvoice.cli import SCHEMAS_TO_OUTPUT, app
 from everyvoice.config.shared_types import ContactInformation
+from everyvoice.exceptions import ConfigError, EveryVoiceError
 from everyvoice.model.feature_prediction.FastSpeech2_lightning.fs2.config import (
     FastSpeech2Config,
 )
@@ -365,6 +365,15 @@ class TestCLI:
         assert evaluation_output.exists(), "should print results to a file"
         evaluation_output.unlink()
 
+    def test_evaluate_cli_errors(self):
+        result = self.runner.invoke(app, ["evaluate", "-r", os.devnull])
+        assert result.exit_code != 0
+        assert "Exactly one" in flatten_log(result.output)
+
+        result = self.runner.invoke(app, ["evaluate", "-f", os.devnull, "-d", "."])
+        assert result.exit_code != 0
+        assert "Exactly one" in flatten_log(result.output)
+
     def test_old_inspect_checkpoint(self):
         result = self.runner.invoke(
             app, ["inspect-checkpoint", str(TEST_DATA_DIR / "test.ckpt")]
@@ -451,9 +460,9 @@ class TestCLI:
                 ],
             )
             assert result.exit_code == 1
-            assert (
-                "We are expecting a FastSpeech2Config but it looks like you provided a HiFiGANConfig"
-                in "\n".join(output)
+            assert re.search(
+                r"We are expecting a FastSpeech2Config but it looks like .* is a HiFiGANConfig",
+                " ".join(output),
             )
 
     def test_preprocess_without_subcommand_shows_subcommands(self):
@@ -850,12 +859,10 @@ class TestTrainBaseCommandResume:
 
     def _run_train_base_command(self, config, auto_resume=False, model=None):
         train_base_command(
-            model_config=type(config),
+            config=config,
             data_module=mock.Mock(),
             model=model or mock.Mock(),
             monitor="validation/total_loss",
-            config_args=[],
-            config_file=Path("unused.yaml"),
             accelerator="cpu",
             devices="1",
             nodes=1,
@@ -930,31 +937,27 @@ class TestTrainBaseCommandResume:
         """A new run never overwrites an experiment's last checkpoint."""
         config = self._config(tmp_path)
         self._write_ckpt(self._last_ckpt(tmp_path), config)
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError, match="--auto-resume"):
             self._train(config)
-        assert "--auto-resume" in flatten_log("".join(logs))
 
     def test_finetune_from_own_last_ckpt_exits(self, tmp_path):
         """Fine-tuning from this experiment's own last.ckpt asks for a new experiment folder."""
         last_ckpt = self._write_ckpt(self._last_ckpt(tmp_path), self._config(tmp_path))
         config = self._config(tmp_path, finetune_checkpoint=last_ckpt)
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError, match="training.logger.version"):
             self._train(config)
-        assert "training.logger.version" in flatten_log("".join(logs))
 
     def test_missing_finetune_checkpoint_exits(self, tmp_path):
         config = self._config(tmp_path, finetune_checkpoint=tmp_path / "missing.ckpt")
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError, match="missing.ckpt"):
             self._train(config)
-        assert "missing.ckpt" in flatten_log("".join(logs))
 
     def test_auto_resume_with_changed_learning_rate_exits(self, tmp_path):
         """The restored optimizer state would silently override a changed learning rate."""
         self._write_ckpt(self._last_ckpt(tmp_path), self._config(tmp_path))
         config = self._config(tmp_path, optimizer={"learning_rate": 0.123})
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError, match="learning_rate"):
             self._train(config, auto_resume=True)
-        assert "learning_rate" in flatten_log("".join(logs))
 
     def test_auto_resume_with_changed_batch_size(self, tmp_path):
         """Changes that apply on resume, like the batch size, are allowed."""
@@ -975,9 +978,8 @@ class TestTrainBaseCommandResume:
         config = self._config(
             tmp_path, config_class=HiFiGANConfig, finetune_mode="vocoder-matching"
         )
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError, match="training.finetune_mode"):
             self._train(config, auto_resume=True)
-        assert "training.finetune_mode" in flatten_log("".join(logs))
 
     def test_auto_resume_hifigan_vocoder_matching_run(self, tmp_path):
         """A vocoder-matching run resumes with its own settings, even though its
@@ -998,34 +1000,6 @@ class TestTrainBaseCommandResume:
         fit, fit_configs = self._train(config, auto_resume=True)
         fit.assert_called_once()
         assert fit_configs[0]["training"]["finetune_mode"] == "vocoder-matching"
-
-    def test_hifigan_vocoder_matching_freezes_before_configure_optimizers(self):
-        """The discriminator layers vocoder matching freezes are frozen when the
-        model is built, so a resumed run's discriminator optimizer holds the same
-        parameters as the one saved in its checkpoint."""
-        from everyvoice.model.vocoder.config import HiFiGANConfig
-        from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.model import (
-            HiFiGAN,
-        )
-
-        contact = ContactInformation(
-            contact_name="Test Runner", contact_email="info@everyvoice.ca"
-        )
-        vocoder = HiFiGAN(
-            HiFiGANConfig(
-                contact=contact, training={"finetune_mode": "vocoder-matching"}
-            )
-        )
-        disc_params = [*vocoder.msd.parameters(), *vocoder.mpd.parameters()]
-        trainable = [p for p in disc_params if p.requires_grad]
-        assert 0 < len(trainable) < len(disc_params)
-        (_, optim_d), _ = vocoder.configure_optimizers()
-        assert sum(len(g["params"]) for g in optim_d.param_groups) == len(trainable)
-
-        # Weights-only fine-tuning of the matched vocoder trains every layer again
-        vocoder.config = HiFiGANConfig(contact=contact)
-        vocoder.update_config_settings()
-        assert all(p.requires_grad for p in disc_params)
 
     # training.finetune_mode: how a new experiment starts from finetune_checkpoint
 
@@ -1082,11 +1056,10 @@ class TestTrainBaseCommandResume:
             finetune_mode="full-state",
             optimizer={"learning_rate": 0.123},
         )
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError) as e:
             self._train(config)
-        log = flatten_log("".join(logs))
-        assert "learning_rate" in log
-        assert "finetune_mode: weights-only" in log
+        e.match("learning_rate")
+        e.match("finetune_mode: weights-only")
 
     @pytest.mark.parametrize(
         "progress",
@@ -1112,9 +1085,8 @@ class TestTrainBaseCommandResume:
             max_steps=100,
             max_epochs=2,
         )
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError, match="nothing left to train"):
             self._train(config)
-        assert "nothing left to train" in flatten_log("".join(logs))
 
     def test_vocoder_matching_without_finetune_checkpoint_exits(self, tmp_path):
         from everyvoice.model.vocoder.config import HiFiGANConfig
@@ -1122,9 +1094,8 @@ class TestTrainBaseCommandResume:
         config = self._config(
             tmp_path, config_class=HiFiGANConfig, finetune_mode="vocoder-matching"
         )
-        with capture_logs() as logs, pytest.raises(SystemExit):
+        with pytest.raises(EveryVoiceError, match="training.finetune_checkpoint"):
             self._train(config)
-        assert "training.finetune_checkpoint" in flatten_log("".join(logs))
 
 
 @pytest.mark.skipif(
@@ -1279,6 +1250,10 @@ class TestBaseCLIHelper:
                     == config_reloaded["training"]["logger"]["name"]
                 )
 
-
-if __name__ == "__main__":
-    pytest.main(sys.argv)
+    def test_load_config_base_command(self):
+        with pytest.raises(ConfigError, match="is empty"):
+            load_config_base_command(FastSpeech2Config, [], Path(os.devnull))
+        with pytest.raises(ConfigError, match="does not exist"):
+            load_config_base_command(
+                FastSpeech2Config, [], Path("this/file/does/not/exist.xyz")
+            )

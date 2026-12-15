@@ -11,24 +11,28 @@ import torch
 import typer
 
 from everyvoice import logger
+from everyvoice.base_cli.checkpoint import load_checkpoint
+from everyvoice.base_cli.prediction_writer import BasePredictionWriter
 from everyvoice.cli import AllowedDemoOutputFormats, peek_text_representation
 from everyvoice.config.type_definitions import (
     DatasetTextRepresentation,
     SynthesizeOutputFormats,
 )
-from everyvoice.model.feature_prediction.FastSpeech2_lightning.fs2.cli.synthesize import (
+from everyvoice.model.feature_prediction.FastSpeech2_lightning.fs2.core.synthesize import (
     synthesize_helper,
 )
 from everyvoice.model.feature_prediction.FastSpeech2_lightning.fs2.model import (
     FastSpeech2,
 )
+from everyvoice.model.feature_prediction.FastSpeech2_lightning.fs2.prediction_writers import (
+    WavPredictionWriter,
+)
 from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.utils import (
     HiFiGAN,
-    HiFiGANConfig,
     HiFiGANGenerator,
     load_hifigan_from_checkpoint,
 )
-from everyvoice.utils import slugify, truncate_basename
+from everyvoice.utils import check_file_not_empty, slugify, truncate_basename
 from everyvoice.utils.heavy import get_device_from_accelerator
 
 os.environ["no_proxy"] = "localhost,127.0.0.1,::1"
@@ -46,8 +50,6 @@ def synthesize_audio(
     output_format,
     text_to_spec_model,
     vocoder_model,
-    vocoder_config,
-    accelerator,
     device,
     allowlist,
     denylist,
@@ -78,18 +80,17 @@ def synthesize_audio(
         raise gr.Error("Speaker is not selected. Please select a speaker.")
     if output_format is None:
         raise gr.Error("Output format is not selected. Please select an output format.")
-    config, device, predictions, callbacks = synthesize_helper(
+    _config, callbacks = synthesize_helper(
         model=text_to_spec_model,
         vocoder_model=vocoder_model,
-        vocoder_config=vocoder_config,
         texts=[text],
         language=language,
-        accelerator=accelerator,
         devices="1",
         device=device,
-        global_step=text_to_spec_model.config.training.max_steps,
-        vocoder_global_step=vocoder_model.config.training.max_steps,
-        output_type=(output_format, SynthesizeOutputFormats.wav),
+        # global_step_at_load is always set for models loaded from checkpoints
+        global_step=text_to_spec_model.global_step_at_load or 0,
+        vocoder_global_step=vocoder_model.global_step_at_load or 0,
+        output_types=(output_format, SynthesizeOutputFormats.wav),
         text_representation=DatasetTextRepresentation(text_representation),
         output_dir=output_dir,
         speaker=speaker,
@@ -102,11 +103,13 @@ def synthesize_audio(
     )
 
     wav_writer = callbacks[SynthesizeOutputFormats.wav]
+    assert isinstance(wav_writer, WavPredictionWriter)
     wav_output = wav_writer.last_file_written
 
     file_output = None
     if output_format != SynthesizeOutputFormats.wav:
         file_writer = callbacks[output_format]
+        assert isinstance(file_writer, BasePredictionWriter)
         file_output = file_writer.get_filename(basename, speaker, language)
 
     if include_file_output:
@@ -351,7 +354,7 @@ def make_gradio_display(
     if app_instructions:
         helper_text += f"<h5 style='color:#777;margin-bottom:0;padding-bottom:0;'>How to use this app</h5><p style='color:#999;margin-top:0.1em;padding-top:0;'>{app_instructions}</p>"
         print(f"\n\tUsing app instructions from app config JSON: {app_instructions}")
-    with gr.Blocks() as demo:
+    with gr.Blocks(analytics_enabled=False) as demo:
         gr.Markdown(f"""
             <h1 align="center">{app_title}</h1>
             {helper_text}
@@ -456,30 +459,29 @@ def make_gradio_display(
 
 
 def load_model_from_checkpoint(
-    text_to_spec_model_path: os.PathLike,
-    spec_to_wav_model_path: os.PathLike,
+    text_to_spec_model_path: Path,
+    spec_to_wav_model_path: Path,
     accelerator: str,
-) -> tuple[FastSpeech2, HiFiGAN | HiFiGANGenerator, HiFiGANConfig, torch.device]:
+) -> tuple[FastSpeech2, HiFiGAN | HiFiGANGenerator, torch.device]:
     """Load the text-to-speech model and vocoder from their respective checkpoints."""
-    require_ffmpeg()
     device = get_device_from_accelerator(accelerator)
     try:
-        vocoder_ckpt = torch.load(
-            spec_to_wav_model_path, map_location=device, weights_only=True
+        check_file_not_empty(spec_to_wav_model_path)
+        vocoder_ckpt = load_checkpoint(
+            spec_to_wav_model_path, minimal=False, device=device
         )
     except Exception as e:
         raise ValueError(
-            f"Error loading HiFiGAN model '{spec_to_wav_model_path}'. It does not appear to be a valid checkpoint."
+            f"Error loading HiFiGAN model '{spec_to_wav_model_path}': {e}"
         ) from e
     try:
-        vocoder_model, vocoder_config = load_hifigan_from_checkpoint(
-            vocoder_ckpt, device
-        )
+        vocoder_model = load_hifigan_from_checkpoint(vocoder_ckpt, device)
     except TypeError as e:
         raise ValueError(
             f"Error loading HiFiGAN model '{spec_to_wav_model_path}'. Possible causes: maybe it's not actually a HiFiGAN model? maybe it was trained with an incompatible version of EveryVoice?"
         ) from e
     try:
+        check_file_not_empty(text_to_spec_model_path)
         model: FastSpeech2 = FastSpeech2.load_from_checkpoint(text_to_spec_model_path).to(  # type: ignore
             device
         )
@@ -489,7 +491,7 @@ def load_model_from_checkpoint(
         ) from e
 
     model.eval()
-    return model, vocoder_model, vocoder_config, device
+    return model, vocoder_model, device
 
 
 def synthesize_audio_styletts2(
@@ -544,7 +546,7 @@ def synthesize_audio_styletts2(
 
     # Determine ref_s — prefer user-uploaded audio, then pre-loaded speaker, then default
     if user_reference is not None:
-        from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.cli.synthesize import (
+        from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.core.synthesize import (
             load_reference_style,
         )
 
@@ -643,7 +645,7 @@ def make_gradio_display_styletts2(
     has_speakers = bool(speaker_list)
     interactive_speaker = len(speaker_list) > 1
 
-    with gr.Blocks() as demo:
+    with gr.Blocks(analytics_enabled=False) as demo:
         gr.Markdown("<h1 align='center'>EveryVoice StyleTTS2 Demo</h1>")
         with gr.Row():
             with gr.Column():
@@ -755,13 +757,14 @@ def create_demo_app_styletts2(
     checkpoint's ``lang2id`` (default ``["all"]``). Ignored for monolingual
     checkpoints — no dropdown is shown in that case.
     """
+    require_ffmpeg()
+
     from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.cli.synthesize import (
         load_reference_style,
         load_styletts2_model,
     )
     from everyvoice.utils.heavy import get_device_from_accelerator
 
-    require_ffmpeg()
     device = get_device_from_accelerator(accelerator)
 
     model, mel_transform = load_styletts2_model(model_path, device)
@@ -824,8 +827,8 @@ def create_demo_app_styletts2(
 
 
 def create_demo_app(
-    text_to_spec_model_path: os.PathLike,
-    spec_to_wav_model_path: os.PathLike,
+    text_to_spec_model_path: Path,
+    spec_to_wav_model_path: Path,
     languages: list[str],
     speakers: list[str],
     outputs: list,  # list[str | AllowedDemoOutputFormats]
@@ -836,7 +839,8 @@ def create_demo_app(
     app_ui_config: dict | None = None,
     **kwargs,
 ) -> gr.Blocks:
-    # Early argument validation where possible
+    # Early argument and requirement validation where possible
+    require_ffmpeg()
     possible_outputs = [x.value for x in SynthesizeOutputFormats]
 
     if outputs == [AllowedDemoOutputFormats["all"].value] or outputs == [
@@ -857,7 +861,7 @@ def create_demo_app(
                 )
             output_list.append(value)
 
-    model, vocoder_model, vocoder_config, device = load_model_from_checkpoint(
+    model, vocoder_model, device = load_model_from_checkpoint(
         text_to_spec_model_path, spec_to_wav_model_path, accelerator
     )
 
@@ -872,9 +876,7 @@ def create_demo_app(
         synthesize_audio,
         text_to_spec_model=model,
         vocoder_model=vocoder_model,
-        vocoder_config=vocoder_config,
         output_dir=output_dir,
-        accelerator=accelerator,
         device=device,
         allowlist=allowlist,
         denylist=denylist,

@@ -58,10 +58,6 @@ from everyvoice.model.feature_prediction.FastSpeech2_lightning.fs2.cli.train imp
     train as train_fs2,
 )
 from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.cli import (
-    HFG_EXPORT_LONG_HELP,
-    HFG_EXPORT_SHORT_HELP,
-)
-from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.cli import (
     export as export_hfg,
 )
 from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.cli import (
@@ -71,6 +67,7 @@ from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.cli import (
     synthesize as synthesize_hfg,
 )
 from everyvoice.model.vocoder.HiFiGAN_iSTFT_lightning.hfgl.cli import train as train_hfg
+from everyvoice.utils import check_file_not_empty
 from everyvoice.wizard import (
     PREPROCESSING_CONFIG_FILENAME_PREFIX,
     SPEC_TO_WAV_CONFIG_FILENAME_PREFIX,
@@ -226,22 +223,7 @@ def main(
         sys.exit(0)
 
 
-@command(
-    app,
-    short_help="Evaluate your synthesized audio",
-    name="evaluate",
-    help="""
-    # Evalution help
-
-    This command will evaluate an audio file, or a folder containing multiple audio files. Currently this is done by calculating the metrics from Kumar et. al. 2023.
-    We will report the predicted Wideband Perceptual Estimation of Speech Quality (PESQ), Short-Time Objective Intelligibility (STOI), and Scale-Invariant Signal-to-Distortion Ratio (SI-SDR) by default.
-    We will also report the estimation of subjective Mean Opinion Score (MOS) if a Non-Matching Reference is provided. Please refer to Kumar et. al. for more information.
-
-
-
-    Kumar, Anurag, et al. “TorchAudio-Squim: Reference-less Speech Quality and Intelligibility measures in TorchAudio.” ICASSP 2023-2023 IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP). IEEE, 2023.
-    """,
-)
+@command(app, short_help="Evaluate your synthesized audio")
 def evaluate(
     audio_file: Annotated[
         Optional[Path],
@@ -268,6 +250,16 @@ def evaluate(
         ),
     ] = None,
 ):
+    """# Evaluation help
+
+    This command will evaluate an audio file, or a folder containing multiple audio files. Currently this is done by calculating the metrics from Kumar et. al. 2023.
+    We will report the predicted Wideband Perceptual Estimation of Speech Quality (PESQ), Short-Time Objective Intelligibility (STOI), and Scale-Invariant Signal-to-Distortion Ratio (SI-SDR) by default.
+    We will also report the estimation of subjective Mean Opinion Score (MOS) if a Non-Matching Reference is provided. Please refer to Kumar et. al. for more information.
+
+
+
+    Kumar, Anurag, et al. “TorchAudio-Squim: Reference-less Speech Quality and Intelligibility measures in TorchAudio.” ICASSP 2023-2023 IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP). IEEE, 2023.
+    """
     import json
 
     from tabulate import tabulate
@@ -290,10 +282,9 @@ def evaluate(
     if (audio_file and audio_directory) or (
         audio_file is None and audio_directory is None
     ):
-        print(
-            "Sorry, please choose to evaluate either a single file or an entire directory."
+        raise typer.BadParameter(
+            "Exactly one of --audio-file or --audio-directory is required."
         )
-        sys.exit(1)
 
     def calculate_row(single_audio):
         stoi, pesq, si_sdr = calculate_objective_metrics_from_single_path(
@@ -361,11 +352,6 @@ def evaluate(
             json.dump(results, f)
 
 
-class ModelTypes(str, Enum):
-    text_to_spec = "text-to-spec"
-    spec_to_wav = "spec-to-wav"
-
-
 # Add the export commands
 export_group = typer.Typer(
     **default_typer_args,
@@ -378,16 +364,15 @@ export_group = typer.Typer(
 
 command(
     export_group,
-    short_help=HFG_EXPORT_SHORT_HELP,
     name="spec-to-wav",
-    help=HFG_EXPORT_LONG_HELP,
+    help=export_hfg.__doc__.replace("hfgl export", "everyvoice export spec-to-wav"),
 )(export_hfg)
 
 app.add_typer(
     export_group, name="export", short_help="Commands to export your EveryVoice models"
 )
 
-# Add the segment commands
+# Add the segment commands, all from wav2vec2aligner
 segment_group = typer.Typer(
     **default_typer_args,
     help=CLI_LONG_HELP,
@@ -488,35 +473,25 @@ preprocess_group = typer.Typer(
 command(
     preprocess_group,
     name="text-to-spec",
-    short_help="Preprocess data for text-to-spec (FastSpeech2) training",
-    help=f"""Preprocess data for a FastSpeech2 text-to-spec model.
-
-    **everyvoice preprocess text-to-spec config/{TEXT_TO_SPEC_CONFIG_FILENAME_PREFIX}.yaml**
-
-    To run only specific steps:
-
-    **everyvoice preprocess text-to-spec config/{TEXT_TO_SPEC_CONFIG_FILENAME_PREFIX}.yaml -s energy -s pitch**
-    """,
+    help=preprocess_fs2.__doc__.replace(
+        "fs2l preprocess", "everyvoice preprocess text-to-spec"
+    ),
 )(preprocess_fs2)
 
 command(
     preprocess_group,
     name="spec-to-wav",
-    short_help="Preprocess data for spec-to-wav (HiFiGAN) training",
-    help=f"""Preprocess data for a HiFiGAN spec-to-wav model.
-
-    **everyvoice preprocess spec-to-wav config/{SPEC_TO_WAV_CONFIG_FILENAME_PREFIX}.yaml**
-    """,
+    help=preprocess_hfg.__doc__.replace(
+        "hfgl preprocess", "everyvoice preprocess spec-to-wav"
+    ),
 )(preprocess_hfg)
 
 command(
     preprocess_group,
     name="text-to-wav",
-    short_help="Preprocess data for text-to-wav (StyleTTS2) training",
-    help=f"""Preprocess data for a StyleTTS2 text-to-wav model.
-
-    **everyvoice preprocess text-to-wav config/{TEXT_TO_WAV_CONFIG_FILENAME_PREFIX}.yaml**
-    """,
+    help=preprocess_styletts2.__doc__.replace(
+        "styletts2 preprocess", "everyvoice preprocess text-to-wav"
+    ),
 )(preprocess_styletts2)
 
 app.add_typer(
@@ -544,31 +519,21 @@ train_group = typer.Typer(
 command(
     train_group,
     name="text-to-spec",
-    short_help="Train your Text-to-Spec (FastSpeech2) model",
-    help=f"""Train your text-to-spec model.  For example:
-
-    **everyvoice train text-to-spec config/{TEXT_TO_SPEC_CONFIG_FILENAME_PREFIX}.yaml**
-    """,
+    help=train_fs2.__doc__.replace("fs2l train", "everyvoice train text-to-spec"),
 )(train_fs2)
 
 command(
     train_group,
     name="spec-to-wav",
-    short_help="Train your Spec-to-Wav (HiFiGAN) model",
-    help=f"""Train your spec-to-wav model.  For example:
-
-    **everyvoice train spec-to-wav config/{SPEC_TO_WAV_CONFIG_FILENAME_PREFIX}.yaml**
-    """,
+    help=train_hfg.__doc__.replace("hfgl train", "everyvoice train spec-to-wav"),
 )(train_hfg)
 
 command(
     train_group,
     name="text-to-wav",
-    short_help="Train an end-to-end (StyleTTS2) model",
-    help=f"""Train an end-to-end text-to-speech model. For example:
-
-    **everyvoice train text-to-wav config/{TEXT_TO_WAV_CONFIG_FILENAME_PREFIX}.yaml --mode first**
-    """,
+    help=train_styletts2.__doc__.replace(
+        "styletts2 train", "everyvoice train text-to-wav"
+    ),
 )(train_styletts2)
 
 app.add_typer(
@@ -597,7 +562,9 @@ command(synthesize_group, name="from-spec")(synthesize_hfg)
 command(
     synthesize_group,
     name="text-to-wav",
-    short_help="Synthesize audio from text using a trained StyleTTS2 model",
+    help=synthesize_styletts2.__doc__.replace(  # type: ignore[union-attr]
+        "styletts2 synthesize", "everyvoice synthesize text-to-wav"
+    ),
 )(synthesize_styletts2)
 
 app.add_typer(
@@ -622,7 +589,9 @@ fetch_pretrained_group = typer.Typer(
 command(
     fetch_pretrained_group,
     name="text-to-wav",
-    short_help="Download pretrained weights for StyleTTS2 training",
+    help=fetch_pretrained_styletts2.__doc__.replace(  # type: ignore[union-attr]
+        "styletts2 fetch-pretrained", "everyvoice fetch-pretrained text-to-wav"
+    ),
 )(fetch_pretrained_styletts2)
 
 app.add_typer(
@@ -671,7 +640,7 @@ _FS2_CLASS_NAMES = {"FastSpeech2"}
 _STYLETTS2_CLASS_NAMES = {"StyleTTS2", "StyleTTS2Module"}
 
 
-def _peek_model_class(checkpoint_path: Path) -> str:
+def _peek_model_class(checkpoint_path: Path, param_name) -> str:
     """Load a checkpoint header and return the stored model class name.
 
     Returns an empty string for legacy checkpoints that predate the model_info field.
@@ -680,11 +649,11 @@ def _peek_model_class(checkpoint_path: Path) -> str:
     import torch
 
     try:
+        check_file_not_empty(checkpoint_path)
         ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
     except Exception as e:
         raise typer.BadParameter(
-            f"Could not read checkpoint '{checkpoint_path}': {e}",
-            param_hint="CHECKPOINT",
+            f"Could not read checkpoint '{checkpoint_path}': {e}", param_hint=param_name
         )
     return ckpt.get("model_info", {}).get("name", "")
 
@@ -699,6 +668,7 @@ def peek_text_representation(checkpoint_path: Path) -> str:
     import torch
 
     try:
+        check_file_not_empty(checkpoint_path)
         ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
     except Exception:
         return ""
@@ -809,6 +779,7 @@ def _run_styletts2_demo(
     print("INFO - Starting the StyleTTS2 demo with the following parameters:")
     print(f"  - Checkpoint:     {checkpoint}")
     try:
+        check_file_not_empty(checkpoint)
         _state = torch.load(checkpoint, map_location="cpu", weights_only=False)
         _hp = _state.get("hyper_parameters", {})
         if "config" in _hp:
@@ -816,7 +787,9 @@ def _run_styletts2_demo(
             print(json.dumps(_hp["config"], indent=4, default=str))
         del _state
     except Exception as e:
-        print(f"  - (Could not read checkpoint config: {e})")
+        raise typer.BadParameter(
+            f"Could not read checkpoint config: {e}", param_hint="checkpoint"
+        ) from e
     if speakers_dict:
         for name, path in speakers_dict.items():
             print(f"  - Ref speaker:    {name} = {path}")
@@ -939,11 +912,7 @@ def _run_fs2_demo(
     )
 
 
-@command(
-    app,
-    name="demo",
-    short_help="Launch an interactive Gradio demo for any EveryVoice model",
-)
+@command(app)
 @merge_args(inference_base_command_interface)
 def demo(
     checkpoint: Annotated[
@@ -1076,7 +1045,7 @@ def demo(
     ),
     **kwargs,
 ):
-    """Launch an interactive Gradio demo for any EveryVoice model.
+    """Launch an interactive Gradio demo for any EveryVoice model
 
     The model type is detected automatically from the checkpoint.
     Pass a single checkpoint for **StyleTTS2** (text-to-wav) models:
@@ -1092,7 +1061,7 @@ def demo(
             "Provide either --allowlist or --denylist, not both.",
         )
 
-    model_class = _peek_model_class(checkpoint)
+    model_class = _peek_model_class(checkpoint, "checkpoint")
 
     if model_class in _VOCODER_CLASS_NAMES:
         raise typer.BadParameter(
@@ -1108,10 +1077,20 @@ def demo(
             param_hint="CHECKPOINT",
         )
 
+    if vocoder is not None:
+        # I tried to use _peek_model_class here and inspect the results, but it's
+        # causing testing and demo crashes that I want to defer to a future time.
+        # Leaving this minimal early check here for now.
+        # TODO: give an error message here if vocoder is not actually a vocoder.
+        try:
+            check_file_not_empty(vocoder)
+        except Exception as e:
+            raise typer.BadParameter(f"Error reading vocoder '{vocoder}': {e}") from e
+
     allowlist_data = _load_list_file(allowlist)
     denylist_data = _load_list_file(denylist)
 
-    shared = dict(
+    shared_args = dict(
         allowlist=allowlist,
         denylist=denylist,
         allowlist_data=allowlist_data,
@@ -1125,7 +1104,13 @@ def demo(
 
     if model_class in _STYLETTS2_CLASS_NAMES:
         _run_styletts2_demo(
-            checkpoint, ref_speaker, reference, speakers, languages, vocoder, **shared  # type: ignore[arg-type]
+            checkpoint,
+            ref_speaker,
+            reference,
+            speakers,
+            languages,
+            vocoder,
+            **shared_args,  # type: ignore[arg-type]
         )
     else:
         _run_fs2_demo(
@@ -1137,7 +1122,7 @@ def demo(
             ui_config_file,
             ref_speaker,
             reference,
-            **shared,  # type: ignore[arg-type]
+            **shared_args,  # type: ignore[arg-type]
             **kwargs,
         )
 
