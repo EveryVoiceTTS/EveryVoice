@@ -546,7 +546,7 @@ def synthesize_audio_styletts2(
 
     # Determine ref_s — prefer user-uploaded audio, then pre-loaded speaker, then default
     if user_reference is not None:
-        from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.core.synthesize import (
+        from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.cli.synthesize import (
             load_reference_style,
         )
 
