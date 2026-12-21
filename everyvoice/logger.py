@@ -1,6 +1,6 @@
 """loguru.logger with lazy importing
 
-Usage: replace `from everyvoice import logger` by `from everyvoice import logger`
+Usage: replace `from loguru import logger` by `from everyvoice import logger`
 and then use logger.info(), logger.warning() and logger.error() as you would.
 """
 

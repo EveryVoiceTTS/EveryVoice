@@ -13,6 +13,12 @@ repos:
         language: pygrep
         entry: \bTestCase\b
         files: (^|/)test[^/]*\.py$
+      - id: everyvoice-logger
+        name: import logger from everyvoice, not loguru
+        language: pygrep
+        entry: from loguru import
+        files: \.py
+        exclude: logger\.py
   - repo: https://github.com/PyCQA/isort
     rev: 9f905615631c545f5aea2516508109350d1d2f7d  # 9.0.2
     hooks:
