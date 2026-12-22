@@ -24,7 +24,12 @@ from everyvoice.config.text_config import (
 from everyvoice.config.type_definitions import DatasetTextRepresentation
 from everyvoice.model.vocoder.config import VocoderConfig
 from everyvoice.text.utils import is_sentence_final
-from everyvoice.utils import generic_psv_filelist_reader, slugify, write_filelist
+from everyvoice.utils import (
+    generic_psv_filelist_reader,
+    slugify,
+    strip_audio_extension,
+    write_filelist,
+)
 from everyvoice.wizard import (
     PREPROCESSING_CONFIG_FILENAME_PREFIX,
     SPEC_TO_WAV_CONFIG_FILENAME_PREFIX,
@@ -562,9 +567,8 @@ class ConfigFormatStep(Step):
                 ).expanduser()
                 filelist_data = dataset_state["filelist_data"]
                 for i, entry in enumerate(filelist_data):
-                    # Remove .wav if it was added to the basename
-                    if entry["basename"].endswith(".wav"):
-                        entry["basename"] = entry["basename"].replace(".wav", "")
+                    # Remove the audio extension (.wav/.flac/.mp3) if it was added to the basename
+                    entry["basename"] = strip_audio_extension(entry["basename"])
                     # Remove unknown columns
                     filelist_data[i] = {
                         k: v

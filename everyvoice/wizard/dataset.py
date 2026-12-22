@@ -15,7 +15,17 @@ from tqdm import tqdm
 
 from everyvoice.config.type_definitions import DatasetTextRepresentation
 from everyvoice.text.utils import guess_graphemes_in_text, guess_ipa_phones_in_text
-from everyvoice.utils import lower, nfc_normalize, read_festival, slugify
+from everyvoice.utils import (
+    LOSSY_AUDIO_EXTENSIONS,
+    LOSSY_AUDIO_WARNING,
+    SUPPORTED_AUDIO_EXTENSIONS,
+    expected_audio_path,
+    find_audio_file,
+    lower,
+    nfc_normalize,
+    read_festival,
+    slugify,
+)
 from everyvoice.wizard import TEXT_CONFIG_FILENAME_PREFIX, StepNames
 from everyvoice.wizard.prompts import (
     CUSTOM_QUESTIONARY_STYLE,
@@ -134,13 +144,24 @@ class WavsDirStep(Step):
         if not valid_path:
             return False
         path_expanded = Path(response).expanduser()
-        glob_iter = glob.iglob(os.path.join(path_expanded, "**/*.wav"), recursive=True)
-        contains_wavs = next(glob_iter, None) is not None
-        if not contains_wavs:
-            rich_print(
-                f"Sorry, no .wav files were found in '{path_expanded}'. Please choose a directory with audio files."
+        contains_audio = any(
+            next(
+                glob.iglob(
+                    os.path.join(path_expanded, f"**/*{ext_glob}"), recursive=True
+                ),
+                None,
             )
-        return valid_path and contains_wavs
+            is not None
+            for ext in SUPPORTED_AUDIO_EXTENSIONS
+            # match e.g. both .flac and .FLAC
+            for ext_glob in (ext, ext.upper())
+        )
+        if not contains_audio:
+            extensions = ", ".join(SUPPORTED_AUDIO_EXTENSIONS)
+            rich_print(
+                f"Sorry, no audio files ({extensions}) were found in '{path_expanded}' or its subdirectories. Please choose a directory with audio files."
+            )
+        return valid_path and contains_audio
 
 
 class SampleRateConfigStep(Step):
@@ -342,23 +363,35 @@ class ValidateWavsStep(Step):
             rich_print("Checking if all your audio files are present.")
             sampled_text = ""
             sample = range(file_list_size)
+        lossy_files_found = []
         for item in sample:
             record = filelist_data[item]  # +1 to skip past header
             wav_basename = record["basename"]
-            wav_filename = wavs_dir / (
-                wav_basename + ("" if wav_basename.endswith(".wav") else ".wav")
+            audio_path = find_audio_file(wavs_dir, wav_basename)
+            if audio_path is None:
+                files_not_found.append(expected_audio_path(wavs_dir, wav_basename))
+            elif audio_path.suffix.lower() in LOSSY_AUDIO_EXTENSIONS:
+                lossy_files_found.append(audio_path)
+        if lossy_files_found:
+            rich_print(
+                Panel(
+                    f"{len(lossy_files_found)}{sampled_text} audio files, including "
+                    f"'{lossy_files_found[0]}', are in a lossy format.\n\n"
+                    + LOSSY_AUDIO_WARNING,
+                    title="Warning: lossy audio",
+                    border_style=Style(color="yellow"),
+                )
             )
-            if not wav_filename.exists():
-                files_not_found.append(wav_filename)
         if files_not_found:
             n = len(files_not_found)
+            extensions = "/".join(SUPPORTED_AUDIO_EXTENSIONS)
             if n == 1:
                 rich_print(
-                    f"Warning: wav file '{files_not_found[0]}' was not found, please check your filelist."
+                    f"Warning: audio file '{files_not_found[0]}' ({extensions}) was not found, please check your filelist."
                 )
             else:
                 rich_print(
-                    f"Warning: {n}{sampled_text} wav files were not found, including '{files_not_found[0]}' and '{files_not_found[1]}'.\nPlease check your wavs directory '{wavs_dir}' and your filelist."
+                    f"Warning: {n}{sampled_text} audio files ({extensions}) were not found, including '{files_not_found[0]}' and '{files_not_found[1]}'.\nPlease check your audio directory '{wavs_dir}' and your filelist."
                 )
             return n
         rich_print(

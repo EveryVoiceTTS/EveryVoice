@@ -953,7 +953,7 @@ class TestWizard(WizardTestBase):
         with patch_menu_prompt(1), capture_stdout() as out:
             validate_wavs_step.run()
         assert step.state[SN.validate_wavs_step][:2] == "No"
-        assert re.search("Warning: .*4.* wav files were not found", out.getvalue())
+        assert re.search("Warning: .*4.* audio files .* were not found", out.getvalue())
 
         symbol_set_step = find_step(SN.symbol_set_step, tour.steps)
         assert len(symbol_set_step.state["filelist_data"]) == 4
@@ -2103,7 +2103,8 @@ class TestWizard(WizardTestBase):
             assert "Contact Name: Jane Doe" in flatten_log(output.getvalue())
         assert tour.state == self.trivial_tour_results
 
-    progress_template = dedent("""\
+    progress_template = dedent(
+        """\
         - - EveryVoice Wizard
           - {version}
         - - Root
@@ -2112,7 +2113,8 @@ class TestWizard(WizardTestBase):
           - project_name
         - - Contact Name Step
           - Jane Doe
-        """)
+        """
+    )
 
     def test_control_c_save_progress(self):
         # Ctrl-C plus option 3 saves progress to file

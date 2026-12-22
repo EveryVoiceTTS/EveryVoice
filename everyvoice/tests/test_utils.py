@@ -63,6 +63,34 @@ class TestUtils:
             assert headers[4] == "extra"
 
 
+class TestFindAudioFile:
+    def test_nested_and_formats(self):
+        from everyvoice.utils import find_audio_file
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            d = Path(tmpdir)
+            (d / "scripted").mkdir()
+            for name in (
+                "scripted/a.flac",
+                "b.wav",
+                "c.mp3",
+                "d.FLAC",
+                "e.wav",
+                "e.flac",
+            ):
+                (d / name).touch()
+            assert find_audio_file(d, "scripted/a") == d / "scripted/a.flac"
+            assert find_audio_file(d, "scripted/a.flac") == d / "scripted/a.flac"
+            assert find_audio_file(d, "b") == d / "b.wav"
+            assert find_audio_file(d, "b.wav") == d / "b.wav"
+            assert find_audio_file(d, "c") == d / "c.mp3"
+            assert find_audio_file(d, "d") == d / "d.FLAC"
+            # .wav is preferred when several formats exist
+            assert find_audio_file(d, "e") == d / "e.wav"
+            assert find_audio_file(d, "a") is None
+            assert find_audio_file(d, "missing") is None
+
+
 class TestTruncateBasename:
     """Testing truncate_basename() (moved here from the FastSpeech2 submodule)."""
 

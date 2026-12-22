@@ -42,6 +42,8 @@ from everyvoice.text.arpabet import ARPABET_TO_IPA_TRANSDUCER
 from everyvoice.text.phonemizer import AVAILABLE_G2P_ENGINES
 from everyvoice.text.text_processor import TextProcessor
 from everyvoice.utils import (
+    expected_audio_path,
+    find_audio_file,
     generic_psv_filelist_reader,
     n_times,
     tqdm_joblib_context,
@@ -514,12 +516,13 @@ class Preprocessor:
            - item if it is found and processed successfully
            - None otherwise, indicating it should be skipped from further processing
         """
-        extension = "" if item["basename"].endswith(".wav") else ".wav"
-        audio_path = data_dir / (item["basename"] + extension)
-        if not audio_path.exists():
+        audio_path = find_audio_file(data_dir, item["basename"])
+        if audio_path is None:
             logger.warning(f"File '{item}' is missing and will not be processed.")
             self.counters.increment("missing_files")
-            self.missing_files_list.append(str(audio_path))
+            self.missing_files_list.append(
+                str(expected_audio_path(data_dir, item["basename"]))
+            )
             return None
 
         item = self.get_speaker_and_language(item)

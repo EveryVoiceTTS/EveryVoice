@@ -15,6 +15,71 @@ from unicodedata import normalize
 from everyvoice import exceptions, logger
 from everyvoice.config.type_definitions import TargetTrainingTextRepresentationLevel
 
+# Audio file extensions accepted as raw input data, in order of preference
+# (lossless formats first). The preprocessor always writes .wav files out.
+SUPPORTED_AUDIO_EXTENSIONS: tuple[str, ...] = (".wav", ".flac", ".mp3")
+LOSSY_AUDIO_EXTENSIONS: frozenset[str] = frozenset({".mp3"})
+LOSSY_AUDIO_WARNING = (
+    "MP3 is a lossy format: compression artifacts in your training data will be "
+    "learned by the model and degrade output quality. If a lossless original "
+    "(.wav or .flac) of these recordings exists, please use that instead. "
+    "Do NOT simply convert your .mp3 files to .wav: that will not remove the "
+    "artifacts, it only hides the fact that the audio is lossy."
+)
+
+
+def strip_audio_extension(basename: str) -> str:
+    """Remove a supported audio file extension from the end of basename, if present.
+
+    >>> strip_audio_extension("a/b.flac")
+    'a/b'
+    >>> strip_audio_extension("a.wav.b")
+    'a.wav.b'
+    >>> strip_audio_extension("x.WAV")
+    'x'
+    """
+    for ext in SUPPORTED_AUDIO_EXTENSIONS:
+        if basename.lower().endswith(ext):
+            return basename[: -len(ext)]
+    return basename
+
+
+def find_audio_file(data_dir: str | Path, basename: str) -> Optional[Path]:
+    """Find the audio file for basename in data_dir.
+
+    basename may contain subdirectories (e.g. "scripted/utt001") and may or
+    may not already include a supported extension. If it does not, each of
+    SUPPORTED_AUDIO_EXTENSIONS is tried in order (lowercase, then uppercase).
+
+    Returns the path of the audio file, or None if not found.
+    """
+    data_dir = Path(data_dir)
+    if basename.lower().endswith(SUPPORTED_AUDIO_EXTENSIONS):
+        path = data_dir / basename
+        if path.exists():
+            return path
+    for ext in SUPPORTED_AUDIO_EXTENSIONS:
+        for candidate_ext in (ext, ext.upper()):
+            path = data_dir / (basename + candidate_ext)
+            if path.exists():
+                return path
+    return None
+
+
+def expected_audio_path(data_dir: str | Path, basename: str) -> Path:
+    """The path to report for a missing audio file: basename with .wav appended,
+    unless it already has a supported audio extension.
+
+    >>> str(expected_audio_path("d", "a/b"))
+    'd/a/b.wav'
+    >>> str(expected_audio_path("d", "a/b.flac"))
+    'd/a/b.flac'
+    """
+    if basename.lower().endswith(SUPPORTED_AUDIO_EXTENSIONS):
+        return Path(data_dir) / basename
+    return Path(data_dir) / (basename + SUPPORTED_AUDIO_EXTENSIONS[0])
+
+
 # Regular expression matching whitespace:
 _whitespace_re = re.compile(r"\s+")
 # Regular expression matching non-slug characters:

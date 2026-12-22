@@ -166,22 +166,44 @@ def apply_sox_effects_to_file(
             raise SoxError(f"Error applying sox effects to '{infile}': {error_log}")
 
 
+# Input formats that the sox CLI reliably reads in a standard build.
+SOX_NATIVE_EXTENSIONS = frozenset({".wav", ".flac"})
+
+
 def apply_sox_effects_to_tensor(
     infile: str | Path, effects: list[list[str]]
 ) -> tuple[torch.Tensor, int, float]:
     """Use the `sox` command line utility to apply effects to infile, returning results as a Tensor
 
+    Formats that sox is often built without (e.g. mp3) are first decoded with
+    torchaudio to a temporary lossless .wav file, which is then passed to sox.
+
     Returns: (audio as a Tensor, result sampling rate, result duration in seconds)
     """
+    temp_files: list[str] = []
     try:
+        if Path(infile).suffix.lower() not in SOX_NATIVE_EXTENSIONS:
+            decoded = tempfile.NamedTemporaryFile(
+                delete=False, prefix="sox_decoded_", suffix=".wav"
+            )
+            temp_files.append(decoded.name)
+            decoded.close()
+            audio, sr, _ = load_audio(infile)
+            torchaudio.save(
+                decoded.name, audio, sr, encoding="PCM_F", bits_per_sample=32
+            )
+            infile = decoded.name
+
         outfile = tempfile.NamedTemporaryFile(
             delete=False, prefix="sox_input_", suffix=".wav"
         )
         outfile_name = outfile.name
+        temp_files.append(outfile_name)
         outfile.close()
 
         apply_sox_effects_to_file(infile, outfile_name, effects)
         return load_audio(outfile_name)
 
     finally:
-        Path(outfile_name).unlink()
+        for name in temp_files:
+            Path(name).unlink(missing_ok=True)
