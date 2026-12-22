@@ -680,15 +680,24 @@ class TestStyleTTS2DemoChunking:
         import numpy as np
 
         model = types.SimpleNamespace()
+        from everyvoice.config.type_definitions import (
+            TargetTrainingTextRepresentationLevel,
+        )
+
         model.config = {
             "ev_config": types.SimpleNamespace(
                 text=types.SimpleNamespace(
                     split_text=split_text,
                     boundaries={"eng": types.SimpleNamespace(strong="!?.", weak=":;,")},
-                )
+                ),
+                model=types.SimpleNamespace(
+                    target_text_representation_level=TargetTrainingTextRepresentationLevel.characters
+                ),
             )
         }
         model.sr = 16000
+        model.device = "cpu"
+        model.lang2id = {"eng": 0}
         model.calls = []  # one entry per _synthesize_text call
 
         def _synthesize_text(_tokens, _input_lengths, **kwargs):
@@ -696,7 +705,7 @@ class TestStyleTTS2DemoChunking:
             return np.zeros(100, dtype=np.float32)
 
         model._synthesize_text = _synthesize_text
-        # No language_embedding attribute -> lang_emb stays None
+        model._lang_emb = lambda _lang_ids: None  # monolingual
         return model
 
     _LONG_TEXT = " ".join(f"This is sentence number {i}." for i in range(20))
@@ -720,7 +729,6 @@ class TestStyleTTS2DemoChunking:
                 0.7,
                 "eng",
                 model=model,
-                device="cpu",
                 output_dir=tmp_path,
                 speaker_ref_s={"s1": torch.zeros(1)},
                 default_ref_s=None,
