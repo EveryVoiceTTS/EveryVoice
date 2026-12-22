@@ -720,7 +720,6 @@ class TestStyleTTS2DemoChunking:
                 0.7,
                 "eng",
                 model=model,
-                mel_transform=None,
                 device="cpu",
                 output_dir=tmp_path,
                 speaker_ref_s={"s1": torch.zeros(1)},

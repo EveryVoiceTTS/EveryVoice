@@ -114,11 +114,11 @@ def summarize_hfgl_generator_model(model_path: Path, checkpoint: dict) -> None:
 def summarize_styletts2_model(model_path: Path, checkpoint: dict) -> None:
     from torchinfo import summary
 
-    from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.cli.synthesize import (
-        load_styletts2_model,
+    from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.core.synthesize import (
+        load_model,
     )
 
-    model, _ = load_styletts2_model(model_path, "cpu")
+    model = load_model(model_path, "cpu")
     print(summary(model, None, verbose=0))
 
 

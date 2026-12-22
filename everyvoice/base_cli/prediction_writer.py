@@ -1,7 +1,6 @@
 """Generic base for synthesis output writers.
 
-Shared by the FS2 prediction writers and, through BasePredictionWritingCallback,
-by the StyleTTS2 prediction-writing callbacks.
+Shared by the FS2 prediction writers and StyleTTS2's wav writing.
 
 Deliberately light: no torch or Lightning imports.
 """

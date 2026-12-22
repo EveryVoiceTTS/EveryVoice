@@ -512,7 +512,6 @@ def synthesize_audio_styletts2(
     ) = DatasetTextRepresentation.characters,  # from a live Radio, or a fixed gr.State when the selector is hidden
     *,
     model,
-    mel_transform,
     device,
     output_dir: Path,
     speaker_ref_s: dict[
@@ -546,14 +545,12 @@ def synthesize_audio_styletts2(
 
     # Determine ref_s — prefer user-uploaded audio, then pre-loaded speaker, then default
     if user_reference is not None:
-        from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.cli.synthesize import (
-            load_reference_style,
+        from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.core.synthesize import (
+            load_reference,
         )
 
         try:
-            ref_s = load_reference_style(
-                model, mel_transform, Path(user_reference), device
-            )
+            ref_s = load_reference(model, Path(user_reference))
         except Exception as e:
             raise gr.Error(f"Could not load reference audio: {e}")
     elif speaker is not None and speaker in speaker_ref_s:
@@ -565,17 +562,15 @@ def synthesize_audio_styletts2(
             "No reference audio available. Please upload a reference audio file."
         )
 
-    from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.cli.utils_heavy import (
-        get_styletts2_text_split_params,
+    from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.core.synthesize import (
+        get_text_split_params,
     )
     from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.utils import (
         encode_text_for_inference,
     )
     from everyvoice.text.textsplit import chunk_text
 
-    split_text, split_params = get_styletts2_text_split_params(
-        model, language, text_representation
-    )
+    split_text, split_params = get_text_split_params(model, language)
     chunks = chunk_text(text, *split_params) if split_text else [text]
 
     lang_emb = None
@@ -612,7 +607,7 @@ def synthesize_audio_styletts2(
     import numpy as np
 
     # Concatenate per-chunk waveforms with no inserted silence, matching the
-    # CLI's StyleTTS2PredictionWritingWavCallback.
+    # CLI.
     audio = np.concatenate(chunk_wavs) if len(chunk_wavs) > 1 else chunk_wavs[0]
 
     import soundfile as sf
@@ -759,15 +754,15 @@ def create_demo_app_styletts2(
     """
     require_ffmpeg()
 
-    from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.cli.synthesize import (
-        load_reference_style,
-        load_styletts2_model,
+    from everyvoice.model.e2e.StyleTTS2_lightning.styletts2.core.synthesize import (
+        load_model,
+        load_reference,
     )
     from everyvoice.utils.heavy import get_device_from_accelerator
 
     device = get_device_from_accelerator(accelerator)
 
-    model, mel_transform = load_styletts2_model(model_path, device)
+    model = load_model(model_path, device)
     output_dir.mkdir(exist_ok=True, parents=True)
 
     # Pre-compute style encodings for each named speaker
@@ -776,9 +771,7 @@ def create_demo_app_styletts2(
         logger.info(
             f"Pre-computing style encoding for speaker '{display_name}' from {audio_path}"
         )
-        speaker_ref_s[display_name] = load_reference_style(
-            model, mel_transform, audio_path, device
-        )
+        speaker_ref_s[display_name] = load_reference(model, audio_path)
 
     # Pre-compute the default reference encoding so synthesis never re-reads disk
     default_ref_s: torch.Tensor | None = None
@@ -786,9 +779,7 @@ def create_demo_app_styletts2(
         logger.info(
             f"Pre-computing style encoding for default reference {default_reference}"
         )
-        default_ref_s = load_reference_style(
-            model, mel_transform, default_reference, device
-        )
+        default_ref_s = load_reference(model, default_reference)
 
     norm_allowlist = [normalize_text(w) for w in allowlist]
     norm_denylist = [normalize_text(w) for w in denylist]
@@ -796,7 +787,6 @@ def create_demo_app_styletts2(
     synthesize_fn = partial(
         synthesize_audio_styletts2,
         model=model,
-        mel_transform=mel_transform,
         device=device,
         output_dir=output_dir,
         speaker_ref_s=speaker_ref_s,
