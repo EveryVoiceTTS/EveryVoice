@@ -40,8 +40,8 @@ texts = [
     "utterance 2",
 ]
 
-# synthesize and write wav files, as `everyvoice synthesize text-to-wav` does
-styletts2.synthesize_to_files(model, texts, "output_dir", reference=style)
+# synthesize and write files, as `everyvoice synthesize text-to-wav` does
+styletts2.synthesize_to_files(model, texts, "output_dir", ["wav"], reference=style)
 
 # the same pipeline step by step
 # Note that EveryVoice automatically splits long inputs into chunks for improved
@@ -49,7 +49,9 @@ styletts2.synthesize_to_files(model, texts, "output_dir", reference=style)
 # combines results
 utterances = styletts2.text_to_wav(model, texts, reference=style)  # one per chunk
 utterances = styletts2.combine_chunks(utterances)  # one Utterance per input text
-utterances = styletts2.write_to_files(utterances, model, "output_dir")  # optional
+utterances = styletts2.write_to_files(  # optional: write files
+    utterances, model, "output_dir", ["wav"]
+)
 for utterance in utterances:  # nothing runs until you iterate
     utterance.text, utterance.wav, utterance.sample_rate
 """
